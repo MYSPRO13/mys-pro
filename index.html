@@ -3328,13 +3328,25 @@ function r2(n){return Math.round((Number(n)||0)*100)/100;}
 // Quantité facturée d'une ligne (m² panneaux, ml de Té, m²/ml/unités des compléments)
 function qteFacturee(it){ if(it.type==='pan') return it.surf||it.surfExact||0; if(it.type==='acc') return it.accId==='te_reprise'?(it.ml||0):(it.qty||1); return 1; }
 function puFige(it){ return (it.puOverride!=null&&it.puOverride!==''&&!isNaN(parseFloat(it.puOverride))) ? parseFloat(it.puOverride) : null; }
+// Prix au m² d'un panneau, celui affiché sur le devis : figé, sinon (achat + pose + accessoires) × coef au centime (journée : p.pose=0, p.acc conservé).
+function panPU(it,p){ const pf=puFige(it); if(pf!=null) return pf; const a=(it.achatOverride!=null&&!isNaN(it.achatOverride))?Number(it.achatOverride):getPx(it.ep,it.surface,it.mousse,it.paroi); return r2((a+p.pose+p.acc)*p.coef); }
+// Ligne du devis qui regroupe ce panneau (plafonds : même épaisseur et même isolant ; BRIO : même épaisseur, hauteur et prix) ; null = ligne à lui seul.
+function panGroupeCle(it,p){ if(it.paroi==='Plafond') return 'P|'+(it.ep||'?')+'|'+(it.mousse||''); if(it.mousse==='BRIO') return 'B|'+(it.ep||'')+'|'+(it._h||'')+'|'+panPU(it,p).toFixed(2); return null; }
+// Arrondi des lignes regroupées (correction du 30/11/2026, devis Calmes V3 : 83,15 × 24,04 = 1 998,93 affiché 1 998,91) :
+// montant de la ligne = prix au m² × surface totale, au centime ; l'écart avec la somme des panneaux arrondis un à un
+// est porté par le dernier panneau du groupe → le total du devis reste la somme des lignes affichées.
+function panAjustArrondi(it,p){
+  const k=panGroupeCle(it,p); if(!k) return 0;
+  const g=items.filter(x=>x.type==='pan'&&panGroupeCle(x,p)===k); if(g.length<2||g[g.length-1]!==it) return 0;
+  const pu=panPU(g[0],p); if(g.some(x=>panPU(x,p)!==pu)) return 0; // prix différents dans le groupe : pas de prix au m² unique à respecter
+  const sq=x=>x.surf||x.surfExact||0, S=r2(g.reduce((t,x)=>t+sq(x),0));
+  return r2(r2(pu*S)-g.reduce((t,x)=>t+r2(pu*sq(x)),0));
+}
 function cpv(it,p){
   const pf=puFige(it); // prix unitaire FIGÉ sur la ligne (propre à ce devis) : prime sur tout calcul
   if(it.type==='pan'){
     const s=it.surf||it.surfExact||0; // la quantité FACTURÉE = celle affichée sur le devis
-    if(pf!=null) return r2(pf*s);
-    const a=(it.achatOverride!=null&&!isNaN(it.achatOverride))?Number(it.achatOverride):getPx(it.ep,it.surface,it.mousse,it.paroi);
-    return r2(r2((a+p.pose+p.acc)*p.coef)*s); // journée : p.pose=0 mais p.acc conservé
+    return r2(r2(panPU(it,p)*s)+panAjustArrondi(it,p));
   }
   if(it.type==='por'){
     const q=porQty(it); // ligne = q portes identiques → PU unitaire × q
@@ -5880,7 +5892,7 @@ function panneauxDevisLignes(pans, p){
   const out=[], autres=pans.filter(i=>i.paroi!=='Plafond'), plafs=pans.filter(i=>i.paroi==='Plafond');
   const brioIdx={}; // clé BRIO → position de sa ligne dans out (la ligne garde la place de la 1re occurrence)
   autres.forEach(it=>{
-    const isBrio=it.mousse==='BRIO', v=cpv(it,p), pu=it.surf>0?v/it.surf:v;
+    const isBrio=it.mousse==='BRIO', v=cpv(it,p), pu=isBrio?panPU(it,p):(it.surf>0?v/it.surf:v);
     const desig=isBrio?`BRIO ${it.ep}mm`:`${it.paroi} ${it.ep}mm — ${it.mousse}`;
     const sub=isBrio?`h. ${it._h}m`:[(normSurf(it.surface)||'Phénolique'), it._h?`h. ${it._h}m`:''].filter(Boolean).join(' — ');
     if(isBrio){ // même épaisseur, même hauteur, même prix au m² → une seule ligne (un prix figé différent reste à part)
@@ -5895,9 +5907,10 @@ function panneauxDevisLignes(pans, p){
   plafs.forEach(it=>{ const k=(it.ep||'?')+'|'+(it.mousse||''); (gmap[k]=gmap[k]||[]).push(it); });
   Object.keys(gmap).sort((a,b)=>{ const [ea,ma]=a.split('|'), [eb,mb]=b.split('|'); return (parseInt(ea)-parseInt(eb)) || (ordM(ma)-ordM(mb)) || ma.localeCompare(mb); }).forEach(k=>{
     const g=gmap[k], [ep,mousse]=k.split('|');
-    const surf=g.reduce((s,i)=>s+(i.surf||0),0);
-    const montant=g.reduce((s,i)=>s+cpv(i,p),0);
-    const pu=surf>0?montant/surf:montant;
+    const surf=r2(g.reduce((s,i)=>s+(i.surf||0),0));
+    const montant=r2(g.reduce((s,i)=>s+cpv(i,p),0));
+    const pu0=panPU(g[0],p), puUnique=g.every(i=>panPU(i,p)===pu0);
+    const pu=puUnique?pu0:(surf>0?montant/surf:montant); // prix unique → montant = pu × surface au centime (cf. panAjustArrondi)
     const surfaces=[...new Set(g.map(i=>normSurf(i.surface)).filter(Boolean))];
     const refs=[...new Set(g.map(i=>i.ref).filter(Boolean))];
     out.push({ref:refs.length===1?refs[0]:'', desig:`Plafond ${ep}mm`+(mousse?` — ${mousse}`:''), sub:surfaces.length===1?surfaces[0]:'', pu, surf, montant});
