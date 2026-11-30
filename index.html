@@ -1619,7 +1619,7 @@ function togglePwd(){
               <button class="choice" onclick="accPickCat('equipements')"><div class="ch-label">Équipements</div><div class="ch-hint">Soupape, trappe, lisse</div></button>
               <button class="choice" onclick="accPickCat('sol')"><div class="ch-label">Sol</div><div class="ch-hint">Phénolique, tôle larmée</div></button>
               <button class="choice" onclick="accPickCat('plafond')"><div class="ch-label">Système plafond</div><div class="ch-hint">Té alu, clameaux, câble</div></button>
-              <button class="choice" onclick="accPickCat('finitions')"><div class="ch-label">Finitions</div><div class="ch-hint">Cornières, plinthe</div></button>
+              <button class="choice" onclick="accPickCat('finitions')"><div class="ch-label">Finitions</div><div class="ch-hint">Cornières et U inox ou laqués, plinthe</div></button>
               <button class="choice" onclick="accPickCat('consommables')"><div class="ch-label">Consommables</div><div class="ch-hint">Silicone, mousse PU, U de sol</div></button>
             </div>
           </div>
@@ -2537,15 +2537,41 @@ const HAS_NEG=['PCIN','PPIN'];
 const DIM_INFO={PCIP:'600→3000 larg. | 1800→3000 haut.',PCIN:'700→3000 larg. | 1800→3000 haut.',PPIP:'600→1400 | 1800→2200',PPIN:'600→1200 | 1800→2200',PPSI:'600→2000 | 1800→2200',PPSI_CF:'dimensions libres — prix saisi',PPIP_CF:'dimensions libres — prix saisi',PVV:'700→2000 | 1800→2500',PCS:'600→2000 | 1800→2500',PPS:'796/896 larg. | 2028 haut.',CHASSIS:'600→1200 | 800→2000',RIDEAU:'Dimensions selon matrice'};
 // Cotes de découpe portes (fiche poseur) — supplément en mm à AJOUTER au passage saisi pour obtenir la réservation à découper dans le panneau. Ordre = largeur × hauteur. Source : classeur Coldkit « Ajout Manuel » (confirmé Clément 2026-07-29). Coupe-feu PPSI_CF/PPIP_CF : cotes à venir. RIDEAU : pas de découpe.
 const POR_DECOUPE={PPSI:{l:75,h:40},PVV:{l:80,h:10},PPIP:{l:100,h:50},PPIN:{l:100,h:50},PCIP:{l:100,h:50},PCIN:{l:100,h:50},PPS:{l:60,h:30},PCS:{l:20,h:10},CHASSIS:{l:120,h:120}};
+// Cotes de découpe ACORA (pose sur panneau) : fiches techniques Acofroid / Acotech + « OB » des AR Acora (relevé 29/11/2026, AR CDE2601853).
+// Pivotante positive ou négative : L+30 × H+15 · va-et-vient charnières Delrin : L+65 × H+10 (2 vantaux L+130) · semi-isolante : L+50 × H+60 (2 vantaux L+90).
+// Coulissantes, châssis, coupe-feu Acora : cotes non relevées → « cote à définir ».
+const POR_DECOUPE_ACORA={PPIP:{l:30,h:15},PPIN:{l:30,h:15},PVV:{l:65,h:10},PVV_2:{l:130,h:10},PPSI:{l:50,h:60},PPSI_2:{l:90,h:60}};
+const POR_DECOUPE_FOU=[{k:'acora',nom:'Acora'},{k:'coldkit',nom:'Coldkit'}];
+// Fournisseur des portes du devis = celui choisi dans « Commande portes » : Acora → cotes Acora, autre → cotes Coldkit, vide → les deux variantes.
+function porFouDecoupe(){ const v=String(G('cmd-por-fou')?.value||''); if(!v) return ''; return /acora/i.test(v)?'acora':'coldkit'; }
 function porDecoupeCode(it){return it.subtype||(String(it.label||'').split(' — ')[0]||'').trim();}
-function porReservation(it){
+function porReservation(it, fou){
   const code=porDecoupeCode(it);
   if(code==='RIDEAU') return {statut:'rideau'};      // pas de découpe
-  const d=POR_DECOUPE[code];
+  const d=fou==='acora' ? ((it.v2&&POR_DECOUPE_ACORA[code+'_2'])||POR_DECOUPE_ACORA[code]) : POR_DECOUPE[code];
   if(!d) return {statut:'nc'};                        // cote inconnue (coupe-feu…)
   const L=parseFloat(it._larg), H=parseFloat(it._haut);
-  if(isNaN(L)||isNaN(H)) return {statut:'dim'};       // dimensions manquantes
+  if(isNaN(L)||isNaN(H)) return {statut:'dim', addL:d.l, addH:d.h};       // dimensions manquantes
   return {statut:'ok', passL:Math.round(L), passH:Math.round(H), addL:d.l, addH:d.h, resL:Math.round(L)+d.l, resH:Math.round(H)+d.h};
+}
+// Cellules « passage » et « réservation » d'une porte pour un fournisseur (fiches poseur)
+function porPassageTxt(it){
+  const L=parseFloat(it._larg), H=parseFloat(it._haut);
+  if(isNaN(L)||isNaN(H)) return 'à saisir';
+  return ((it.v2&&it._l1&&it._l2)?(it._l1+'+'+it._l2+' ('+Math.round(L)+')'):Math.round(L))+' × '+Math.round(H);
+}
+function porReservTxt(r){
+  if(r.statut==='ok') return r.resL+' × '+r.resH+'\n(+'+r.addL+' × +'+r.addH+')';
+  if(r.statut==='rideau') return 'pas de découpe';
+  if(r.statut==='dim') return 'saisir les dims\n(+'+r.addL+' × +'+r.addH+')';
+  return 'cote à définir';
+}
+// Colonnes de réservation : le fournisseur choisi seul, ou les deux variantes si aucun fournisseur n'est choisi
+function porDecoupeCols(){
+  const f=porFouDecoupe(); if(!f) return POR_DECOUPE_FOU;
+  const c=POR_DECOUPE_FOU.find(x=>x.k===f), sel=String(G('cmd-por-fou')?.value||'').trim();
+  // autre fournisseur que Acora (Celtek, MTH…) : on le nomme et on précise que les cotes sont celles de Coldkit
+  return [f==='acora' ? c : {k:c.k, nom:(sel&&!/coldkit/i.test(sel) ? sel.charAt(0).toUpperCase()+sel.slice(1).toLowerCase()+', cotes Coldkit' : 'Coldkit')}];
 }
 // Contacts chargés depuis Supabase après connexion (clé base_contacts)
 let CLI=[];
@@ -2601,6 +2627,7 @@ function missionLignes(kind){
       if(it.accId==='sol_phen'){ const sp=solPhenPx(); pu=sp.poseTot; key='sol_phen'; desig='Sol phénolique 100 mm — pose des panneaux + chevrons PVC de calage'; qty=it.qty||0; unit='m²'; }
       else if(it.accId==='lisse'){ pu=getAccPx('lisse').pose; key='lisse|'+pu; desig='Lisse de protection PVC — pose'; qty=(it.qty||0)*(it.niv||1); unit='ml'; }
       else if(it.accId==='bastaing'){ pu=(it.poseUnit!=null?it.poseUnit:(BASTAING[it.mode]||BASTAING.sh).pose); key='bastaing|'+pu; desig='Bastaing de protection — pose'; qty=it.qty||0; unit='ml'; }
+      else if(it.accId==='profil'){ pu=+it.poseUnit||0; key='profil|'+it.label+'|'+pu; desig=it.label+' — pose'; qty=it.qty||0; unit='ml'; }
       else if(it.accId==='iso_sol'){ pu=ISO_SOL.pose; key='iso_sol'; desig='Isolant de sol CF négative — pose'; qty=it.qty||0; unit='m²'; }
       else if(it.accId==='te_reprise'){ pu=accPxNum('p','ter_pose'); key='te_reprise'; desig='Té de reprise — pose'; qty=it.ml||0; unit='ml'; }
       else { pu=accPxFor(it).pose; const soup=it.accId==='soupape'; key=soup?('soupape|'+pu):(it.accId+'|'+it.label+'|'+pu); desig=soup?"Soupape d'équilibrage de pression":it.label; qty=it.qty||1; unit=(it.unit==='m²'||it.unit==='ml')?it.unit:'u'; }
@@ -2623,6 +2650,7 @@ function poseGlobale(){
     else if(it.type==='acc'){
       if(it.accId==='bastaing'){ total+=(it.poseUnit!=null?it.poseUnit:(BASTAING[it.mode]||BASTAING.sh).pose)*(it.qty||0); }
       else if(it.accId==='iso_sol'){ total+=ISO_SOL.pose*(it.qty||0); }
+      else if(it.accId==='profil'){ total+=(+it.poseUnit||0)*(it.qty||0); }
       else if(it.accId==='sol_phen'){ total+=solPhenPx().poseTot*(it.qty||0); } // pose du sol + pose des chevrons
       else if(it.accId==='lisse'){ const pose=getAccPx('lisse').pose; if(pose>0) total+=pose*(it.qty||0)*(it.niv||1); } // pose au ml de lisse : ml de paroi × niveaux
       else { const pose=accPxFor(it).pose;if(pose>0)total+=pose*(it.qty||1); }
@@ -2728,6 +2756,34 @@ const BASTAING = {
 // (plaques légères, découpe rapide). Vente = (achat + pose) × coef (= 36,60 €/m² à 1,5).
 // Plaque 1250×600 = 0,75 m² ; colis de 5 plaques = 3,75 m².
 const ISO_SOL = { achat:18.40, pose:6.00, couches:2, colisM2:3.75, plaquesParColis:5, ep:80 };
+
+// ── Cornières et U d'habillage pliés (Compléments › Finitions › Cornière ou U) ──
+// Entonnoir : matériau › profil › dimension › (cornière) intérieure ou extérieure › mètres linéaires. Barres de 3 m.
+// Prix d'achat au m² de DÉVELOPPÉ (largeur de la tôle dépliée), relevés sur les factures de La Maison de l'Étancheur (Baillargues) :
+//   acier laqué blanc RAL 9010 (75/100) : cornière int. 50×50 (dév. 100) en 3 m = 8,53 € ; cornière ext. 150×50 (dév. 200) en 3 m = 17,06 € → 28,43 €/m²
+//   inox brossé 15/10 : 2,16 m × dév. 195 = 32,19 € ; 2,16 m × dév. 175 = 28,89 € ; 2,16 m × dév. 192 = 31,68 € (factures du 28/09/2026) → 76,43 €/m²
+// Cornières 50 × 50 à 50 × 250 ; U d'habillage 30 × fond × 30, fond = épaisseur du panneau + 2 (panneaux 40 à 150 mm, choix de Clément 30/11/2026).
+// Pose : 5 €/ml par défaut (estimation : un poseur à 400 €/j pose environ 80 ml par jour), modifiable sur chaque ligne.
+// Prix de la barre, achat au ml et pose FIGÉS sur la ligne à l'ajout : un devis déjà fait garde ses prix si les tarifs changent.
+const PROFIL_MAT = {
+  inox:    {label:'Inox brossé 15/10', court:'inox brossé 15/10', m2:76.43, fou:"La Maison de l'Étancheur"},
+  ral9010: {label:'Acier laqué blanc RAL 9010', court:'acier laqué blanc RAL 9010', m2:28.43, fou:"La Maison de l'Étancheur"},
+};
+const PROFIL_BARRE = 3;
+const PROFIL_CORN = [50,100,150,200,250];
+const PROFIL_U = [{ep:40,f:42},{ep:60,f:62},{ep:80,f:82},{ep:100,f:102},{ep:150,f:152}];
+const PROFIL_U_AILE = 30;
+const PROFIL_POSE = 5;
+function profilSpec(prof,dim,cote){
+  if(prof==='corn'){ const b=+dim; if(!PROFIL_CORN.includes(b)) return null; const ext=cote!=='int';
+    return {dev:50+b, plis:1, cotes:`50 × ${b} mm`, nom:`Cornière d'angle ${ext?'extérieur':'intérieur'}`, suffixe:'', cmd:`cornière ${ext?'ext.':'int.'} 50 × ${b} mm`}; }
+  if(prof==='u'){ const u=PROFIL_U.find(x=>x.f===+dim); if(!u) return null; const A=PROFIL_U_AILE;
+    return {dev:A+u.f+A, plis:2, cotes:`${A} × ${u.f} × ${A} mm`, nom:"U d'habillage", suffixe:` (panneau ${u.ep} mm)`, cmd:`U d'habillage ${A} × ${u.f} × ${A} mm`}; }
+  return null;
+}
+function profilPrix(mat,dev){ const M=PROFIL_MAT[mat]||PROFIL_MAT.inox; const barre=r2(dev/1000*PROFIL_BARRE*M.m2); return {barre, ml:r2(barre/PROFIL_BARRE)}; }
+function profilVenteMl(achatMl,pose){ const p=P(); return r2((achatMl+(p.mode==='journee'?0:pose))*((p.coef)||1.5)); }
+
 
 // ── Dépose de l'existant (démontage) : tarifs dans Paramètres, quantités par devis ──
 // Tarif = prix de vente direct (pas de coef). Quantités pré-remplies depuis le devis, modifiables.
@@ -3293,6 +3349,7 @@ function cpv(it,p){
     }
     if(it.accId==='bastaing'){ const v=(it.pxUnit!=null?it.pxUnit:(BASTAING[it.mode]||BASTAING.sh).vente); return r2(v*(it.qty||0)); }
     if(it.accId==='iso_sol'){ return r2(r2((ISO_SOL.achat+ISO_SOL.pose)*p.coef)*(it.qty||0)); }
+    if(it.accId==='profil'){ const pose=p.mode==='journee'?0:(+it.poseUnit||0); return r2(r2(((+it.matUnit||0)+pose)*p.coef)*(it.qty||0)); }
     if(it.accId==='sol_phen'){ const sp=solPhenPx(); return r2(r2((sp.achatTot+sp.poseTot)*p.coef)*(it.qty||0)); } // chevrons PVC inclus
     const px = accPxFor(it);
     return r2(r2((px.achat+px.pose)*p.coef)*(it.qty||1));
@@ -3328,6 +3385,8 @@ function calcMarge(p, remiseMontant){
         const b=BASTAING[it.mode]||BASTAING.sh;
         const mat=(it.matUnit!=null?it.matUnit:b.mat), pose=(it.poseUnit!=null?it.poseUnit:b.pose);
         vFerme+=v; cFerme+=(mat+pose)*(it.qty||0);
+      } else if(it.accId==='profil'){
+        vFerme+=v; cFerme+=(+it.barPx||0)*(it.nbU||0)+(p.mode==='journee'?0:(+it.poseUnit||0))*(it.qty||0);
       } else if(it.accId==='iso_sol'){
         vFerme+=v; cFerme+=(ISO_SOL.achat+ISO_SOL.pose)*(it.qty||0);
       } else if(it.accId==='sol_phen'){
@@ -3429,7 +3488,7 @@ const ACC_PRODS={
   equipements:[{id:'soupape',n:"Soupape d'équilibrage",hint:'Modèle et quantité selon le volume'},{id:'trappe',n:'Trappe de visite 740×740mm',hint:'Plafond isotherme'},{id:'lisse',n:'Lisse de protection PVC',hint:'ML → nb barres 3m'}],
   sol:[{id:'sol_phen',n:'Sol phénolique 100mm',hint:'Surface m² → nb panneaux'},{id:'tole',n:'Tôle larmée 4mm',hint:'Surface m² → nb tôles'},{id:'iso_sol',n:'Isolant de sol CF négative',hint:'2 couches 80mm → surface'},{id:'bastaing',n:'Bastaing de protection',hint:'Simple/double hauteur → ML'}],
   plafond:[{id:'te_reprise',n:'Té de reprise (système complet)',hint:'ML + hauteur → Té + coulisses + œillets + clips + câble + éclisses'},{id:'ecrou_pom',n:'Reprise de plafond — écrou POM',hint:'Nombre de points → tige filetée + écrou POM traversant, fourniture et pose'}],
-  finitions:[{id:'corn_ext',n:'Cornière ext. 50×150mm',hint:'ML → nb barres 3m'},{id:'corn_int',n:'Cornière int. 50×50mm',hint:'Angles + périmètre → nb barres'},{id:'plinthe',n:'Plinthe PVC 80mm',hint:'Auto depuis cloisons ≤80mm + ML séparatif'}],
+  finitions:[{id:'profil',n:'Cornière ou U',hint:'Inox brossé ou laqué blanc › profil › dimension → prix au ml'},{id:'corn_ext',n:'Cornière ext. 50×150mm',hint:'ML → nb barres 3m',cache:true},{id:'corn_int',n:'Cornière int. 50×50mm',hint:'Angles + périmètre → nb barres',cache:true},{id:'plinthe',n:'Plinthe PVC 80mm',hint:'Auto depuis cloisons ≤80mm + ML séparatif'}],
   consommables:[{id:'silicone',n:'Silicone blanc 300ml',hint:'Auto depuis nb panneaux'},{id:'mousse_pu',n:'Mousse PU 750ml',hint:'Auto depuis portes + sol + angles'},{id:'usol',n:'U de sol',hint:'Auto depuis épaisseur + ML cloisons'}]
 };
 
@@ -3437,7 +3496,7 @@ function accPickCat(cat){
   accCat=cat;
   const prods=ACC_PRODS[cat]||[];
   G('acc-bc').innerHTML=`<span class="bc-seg">${CAT_LABELS[cat]}</span>`;
-  G('acc-prod-choices').innerHTML=prods.map(p=>`<button class="choice" onclick="accPickProd('${p.id}')"><div class="ch-label">${p.n}</div><div class="ch-hint">${p.hint}</div></button>`).join('');
+  G('acc-prod-choices').innerHTML=prods.filter(p=>!p.cache).map(p=>`<button class="choice" onclick="accPickProd('${p.id}')"><div class="ch-label">${p.n}</div><div class="ch-hint">${p.hint}</div></button>`).join('');
   G('acc-step-cat').style.display='none';G('acc-step-prod').style.display='block';G('acc-step-detail').style.display='none';
 }
 function accPickProd(pid){
@@ -3445,6 +3504,7 @@ function accPickProd(pid){
   const prodName=ACC_PRODS[accCat]?.find(p=>p.id===pid)?.n||pid;
   G('acc-bc2').innerHTML=`<span class="bc-seg">${CAT_LABELS[accCat]}</span><span class="bc-arrow">›</span><span class="bc-seg">${prodName}</span>`;
   G('acc-recap-box').style.display='none';
+  const ab=G('acc-add-btn'); if(ab) ab.style.display=''; // la Cornière ou U le masque tant que l'entonnoir n'est pas terminé
   renderAccForm(pid);
   G('acc-step-cat').style.display='none';G('acc-step-prod').style.display='none';G('acc-step-detail').style.display='block';
 }
@@ -3580,6 +3640,14 @@ function renderAccForm(pid){
     te_reprise:`<div class="acc-field"><label>Longueur totale (ML)</label><input type="number" id="af-ter-ml" value="0" min="0" step="0.5" oninput="calcTeReprise()"><span class="acc-unit">m</span></div>
       <div class="acc-field"><label>Hauteur de reprise (câble)</label><input type="number" id="af-ter-h" value="2" min="0" step="0.5" oninput="calcTeReprise()"><span class="acc-unit">m</span></div>
       <div class="acc-result" id="af-res-ter">Saisir les ML</div>`,
+    profil:`<input type="hidden" id="af-pf-mat" value="" oninput="calcProfil()"><input type="hidden" id="af-pf-prof" value="" oninput="calcProfil()"><input type="hidden" id="af-pf-dim" value="" oninput="calcProfil()"><input type="hidden" id="af-pf-cote" value="" oninput="calcProfil()">
+      <div id="af-pf-bc" style="font-size:12px;color:var(--text2);margin-bottom:.625rem"></div>
+      <div id="af-pf-step"></div>
+      <div id="af-pf-final" style="display:none">
+        <div class="acc-field"><label>Longueur totale</label><input type="number" id="af-pf-ml" value="3" min="0" step="0.5" oninput="calcProfil()"><span class="acc-unit">ml</span></div>
+        <div class="acc-field"><label>Pose</label><input type="number" id="af-pf-pose" value="${PROFIL_POSE}" min="0" step="0.5" oninput="calcProfil()"><span class="acc-unit">€/ml</span></div>
+        <div class="acc-result" id="af-res-pf">—</div>
+      </div>`,
     corn_ext:`<div class="acc-field"><label>Longueur totale (ML)</label><input type="number" id="af-ce-ml" value="0" min="0" step="0.5" oninput="calcCornExt()"><span class="acc-unit">m</span></div>
       <div class="acc-result" id="af-res-ce">Saisir les ML</div>`,
     corn_int:`<div class="acc-note">Périmètre auto depuis cloisons ≥100mm : ${mlClNeg.toFixed(1)} ML</div>
@@ -3601,7 +3669,59 @@ function renderAccForm(pid){
       ${[mlCl40,mlCl60,mlCl80,mlClNeg].every(m=>m===0)?'<div class="acc-note">Aucune cloison dans le devis</div>':''}`
   };
   el.innerHTML=forms[pid]||`<div class="acc-field"><label>Quantité</label><input type="number" id="af-qty" value="1" min="1" step="1"><span class="acc-unit">unité(s)</span></div>`;
-  if(pid==='lisse')calcLisse();if(pid==='corn_int')calcCornInt();if(pid==='plinthe')calcPlinthe();if(pid==='mousse_pu')calcPU();if(pid==='te_reprise')calcTeReprise();if(pid==='tole')calcTole();if(pid==='sol_phen')calcSolPhen();if(pid==='bastaing')calcBastaing();if(pid==='iso_sol')isoSetMode('surf');
+  if(pid==='lisse')calcLisse();if(pid==='corn_int')calcCornInt();if(pid==='plinthe')calcPlinthe();if(pid==='mousse_pu')calcPU();if(pid==='te_reprise')calcTeReprise();if(pid==='tole')calcTole();if(pid==='sol_phen')calcSolPhen();if(pid==='bastaing')calcBastaing();if(pid==='profil')calcProfil();if(pid==='iso_sol')isoSetMode('surf');
+}
+// Cornière ou U : une étape à la fois (matériau › profil › dimension › côté), le fil d'Ariane permet de revenir sur un choix
+function profilVals(){ const v=id=>G(id)?.value||''; return {mat:v('af-pf-mat'), prof:v('af-pf-prof'), dim:v('af-pf-dim'), cote:v('af-pf-cote')}; }
+function profilPick(k,val){
+  const set=(id,x)=>{ const e=G(id); if(e) e.value=x; };
+  if(k==='prof' && G('af-pf-prof')?.value!==val){ set('af-pf-dim',''); set('af-pf-cote',''); }
+  set('af-pf-'+k,val); calcProfil();
+}
+function profilBack(k){ const e=G('af-pf-'+k); if(e) e.value=''; calcProfil(); }
+function profilCalc(){
+  const v=profilVals(), M=PROFIL_MAT[v.mat], S=profilSpec(v.prof,v.dim,v.cote);
+  const ml=Math.max(0,parseFloat(G('af-pf-ml')?.value)||0);
+  const poseRaw=G('af-pf-pose')?.value, pose=(poseRaw===''||poseRaw==null)?PROFIL_POSE:Math.max(0,parseFloat(poseRaw)||0);
+  const complet=!!(M&&S&&(v.prof!=='corn'||v.cote));
+  if(!complet) return {ok:false, complet:false, err:'Choisir le matériau, le profil et la dimension.', v};
+  const px=profilPrix(v.mat,S.dev), barres=Math.ceil(Math.round(ml/PROFIL_BARRE*1e6)/1e6);
+  return { ok:ml>0, complet:true, err:ml>0?'':'Saisir la longueur en mètres linéaires.', v, M, S, ml, pose, barres, barre:px.barre, achatMl:px.ml,
+    label:`${S.nom} ${M.court} — ${S.cotes}${S.suffixe}`,
+    meta:`${fmt(ml)} ml — ${barres} barre${barres>1?'s':''} de 3 m`,
+    cmdDetail:`développé ${S.dev} mm, ${S.plis} pli${S.plis>1?'s':''} — pour ${fmt(ml)} ml` };
+}
+function calcProfil(){
+  const v=profilVals(), stepEl=G('af-pf-step'), bc=G('af-pf-bc'), fin=G('af-pf-final'); if(!stepEl) return;
+  const M=PROFIL_MAT[v.mat];
+  // Fil d'Ariane des choix faits (clic = revenir sur ce choix)
+  const seg=(k,t)=>`<a onclick="profilBack('${k}')" style="cursor:pointer;color:var(--blue);text-decoration:underline">${t}</a>`;
+  const segs=[];
+  if(M) segs.push(seg('mat',M.label));
+  if(v.prof) segs.push(seg('prof',v.prof==='corn'?'Cornière':"U d'habillage"));
+  if(v.dim) segs.push(seg('dim',v.prof==='corn'?`50 × ${v.dim}`:`fond ${v.dim}`));
+  if(v.prof==='corn'&&v.cote) segs.push(seg('cote',v.cote==='int'?'Intérieure':'Extérieure'));
+  if(bc) bc.innerHTML=segs.length?segs.join(' <span style="color:var(--text3)">›</span> '):'';
+  const pose=(()=>{ const r=G('af-pf-pose')?.value; return (r===''||r==null)?PROFIL_POSE:Math.max(0,parseFloat(r)||0); })();
+  const btn=(fn,lab,hint)=>`<button type="button" class="choice" onclick="${fn}"><div class="ch-label">${lab}</div><div class="ch-hint">${hint}</div></button>`;
+  const prixHint=(dev)=>{ const px=profilPrix(v.mat,dev); return `dév. ${dev} mm · <b>${fmt(profilVenteMl(px.ml,pose))} €/ml</b>`; };
+  let h='';
+  if(!M) h=`<div class="step-label">Matériau</div><div class="choices">${Object.entries(PROFIL_MAT).map(([k,m])=>btn(`profilPick('mat','${k}')`,m.label,`${fmt(m.m2)} €/m² développé`)).join('')}</div>`;
+  else if(!v.prof) h=`<div class="step-label">Profil</div><div class="choices">${btn(`profilPick('prof','corn')`,'Cornière','Angle intérieur ou extérieur')}${btn(`profilPick('prof','u')`,"U d'habillage",'Chant de panneau, tour de passage')}</div>`;
+  else if(!v.dim) h=v.prof==='corn'
+    ? `<div class="step-label">Dimension (barres de 3 m)</div><div class="choices">${PROFIL_CORN.map(b=>btn(`profilPick('dim','${b}')`,`50 × ${b}`,prixHint(50+b))).join('')}</div>`
+    : `<div class="step-label">Dimension (barres de 3 m)</div><div class="choices">${PROFIL_U.map(u=>btn(`profilPick('dim','${u.f}')`,`Panneau ${u.ep} — fond ${u.f}`,prixHint(PROFIL_U_AILE*2+u.f))).join('')}</div>`;
+  else if(v.prof==='corn'&&!v.cote) h=`<div class="step-label">Angle</div><div class="choices">${btn(`profilPick('cote','ext')`,'Extérieure','Angle sortant')}${btn(`profilPick('cote','int')`,'Intérieure','Angle rentrant')}</div>`;
+  stepEl.innerHTML=h;
+  const c=profilCalc();
+  if(fin) fin.style.display=c.complet?'':'none';
+  const ab=G('acc-add-btn'); if(ab) ab.style.display=c.complet?'':'none';
+  const r=G('af-res-pf'); if(!r||!c.complet) return;
+  const p=P(), coef=(p.coef)||1.5, venteMl=profilVenteMl(c.achatMl,c.pose);
+  let t=`<b>${c.label}</b><br>Barre de 3 m : ${fmt(c.barre)} € (développé ${c.S.dev} mm à ${fmt(c.M.m2)} €/m², ${c.M.fou}) → achat ${fmt(c.achatMl)} €/ml`
+    +(p.mode==='journee'?' — pose dans la journée':` + pose ${fmt(c.pose)} €/ml`)+` → vente <b>${fmt(venteMl)} €/ml HT</b> au coef ${String(coef).replace('.',',')}`;
+  t+=c.ok?`<br>${fmt(c.ml)} ml → ${c.barres} barre${c.barres>1?'s':''} de 3 m à commander → <b>${fmt(r2(venteMl*c.ml))} € HT</b>`:`<br>${c.err}`;
+  r.innerHTML=t;
 }
 function calcBastaing(){
   const mode=G('af-bast-mode')?.value||'sh';
@@ -4010,6 +4130,14 @@ function accAdd(){
     renderAccList();refreshAll();accReset();
     return;
   }
+  if(pid==='profil'){
+    const c=profilCalc(); if(!c.ok){ alert(c.err); return; }
+    accPush({type:'acc',accId:'profil',label:c.label,meta:c.meta,cmdDetail:c.cmdDetail,
+      qty:c.ml,unit:'ml',nbU:c.barres,vol:0,pmat:c.v.mat,pprof:c.v.prof,pdim:c.v.dim,pcote:c.v.cote,dev:c.S.dev,
+      barPx:c.barre,matUnit:c.achatMl,poseUnit:c.pose,px:0,achat:0,pose:0,rauto:0,surf:0,ep:'',piece:'',formVals});
+    renderAccList();refreshAll();accReset();
+    return;
+  }
   if(pid==='iso_sol'){
     const s=isoSurface();
     if(s.surf<=0){ alert('Saisir la surface (ou L × l).'); return; }
@@ -4052,8 +4180,8 @@ function renderAccList(){
   list.innerHTML=acc.map((it)=>{
     const gi=items.indexOf(it);const total=cpv(it,P());
     // Té de reprise : quantité = ml, non ajustable par +/- (le prix dépend des ml ET de la hauteur → supprimer/re-créer pour modifier)
-    const qtyBlock = it.accId==='te_reprise'
-      ? `<span class="acc-qty-val" style="min-width:auto">${it.qty||0} ${it.unit||'ml'}</span>`
+    const qtyBlock = (it.accId==='te_reprise'||it.accId==='profil')
+      ? `<span class="acc-qty-val" style="min-width:auto">${String(+(+(it.qty||0)).toFixed(2)).replace('.',',')} ${it.unit||'ml'}</span>`
       : (it.accId==='soupape'&&(parseFloat(it.vol)||0)>0) ? `<span class="acc-qty-val" style="min-width:auto" title="Quantité fixée par le volume de la chambre : ✎ pour changer le volume, une autre ligne pour une autre chambre">${it.qty||1} u</span>`
       : `<button class="acc-qty-btn" onclick="accQtyChange(${gi},-1)">−</button><span class="acc-qty-val">${it.qty||1}${it.unit?' '+it.unit:''}</span><button class="acc-qty-btn" onclick="accQtyChange(${gi},1)">+</button>`;
     return `<div class="acc-item-row"><div class="acc-item-left"><div class="acc-item-name">${it.label}</div><div class="acc-item-meta">${it.meta||''}</div></div>
@@ -4291,11 +4419,13 @@ function fouFind(nom){
   return FOU.find(f=>fouNorm(f.nom)===k) || FOU.find(f=>{ const m=fouNorm(f.nom); return m.length>=3&&k.length>=3&&(m.startsWith(k)||k.startsWith(m)); }) || null;
 }
 function accCmdFou(it){ if(it&&it.fouOverride) return it.fouOverride; return accCmdFouDef(it); } // réaffectation propre au devis (glisser-déposer en Commandes › Accessoires)
-function accCmdFouDef(it){ const id=it.accId; if(id==='te_reprise') return 'Fixone'; if(id==='iso_sol') return 'Roofmart'; const def=accById(id)||{}; return def.fou||'(non attribué)'; }
+function accCmdFouDef(it){ const id=it.accId; if(id==='profil') return (PROFIL_MAT[it.pmat]||{}).fou||"La Maison de l'Étancheur"; if(id==='te_reprise') return 'Fixone'; if(id==='iso_sol') return 'Roofmart'; const def=accById(id)||{}; return def.fou||'(non attribué)'; }
 // Lignes de commande d'un complément : [désignation, quantité, détail]. Plusieurs lignes quand il faut détailler :
 // Té de reprise pièce par pièce, panneaux de sol par longueur, tôle larmée avec son format.
 function accCmdLines(it){
   const id=it.accId;
+  if(id==='profil'){ const M=PROFIL_MAT[it.pmat]||PROFIL_MAT.inox, S=profilSpec(it.pprof,it.pdim,it.pcote), n=it.nbU||0;
+    return [[`Pliage ${M.court} — ${S?S.cmd:(it.label||'')} — longueur 3000 mm`, n+' barre'+(n>1?'s':'')+' 3 m', it.cmdDetail||''] ]; }
   if(id==='te_reprise'){
     const q=teRepriseQtes(it.ml||0, it.hauteur||0); const n=k=>(accById(k)||{}).nom||k;
     const pour=`pour ${fmt(q.ml)} ml de Té${it.hauteur?` — h ${String(it.hauteur).replace('.',',')} m`:''}`;
@@ -4322,7 +4452,7 @@ function accCmdLines(it){
   if(id==='ecrou_pom'){ const q=parseInt(it.qty)||1; return [['Écrou POM ø10 mm sans rondelle', q+' unité'+(q>1?'s':''), 'reprise de plafond — '+q+' point'+(q>1?'s':'')+' de suspension (tiges filetées et rondelles à prévoir)']]; }
   return [[it.label, cmdAccQty(it), (it.cmdDetail||accDetail(it)||'')]];
 }
-function cmdAccQty(it){ return it.accId==='te_reprise'?((it.ml||0)+' ml'):it.accId==='sol_phen'?((it.nbU||0)+' unité'+((it.nbU||0)>1?'s':'')):it.accId==='iso_sol'?((it.nbU||0)+' colis'):it.accId==='lisse'?((it.nbU||0)+' barre'+((it.nbU||0)>1?'s':'')+' 3m'):String(it.nbU||it.qty||1); }
+function cmdAccQty(it){ return it.accId==='profil'?((it.nbU||0)+' barre'+((it.nbU||0)>1?'s':'')+' 3 m'):it.accId==='te_reprise'?((it.ml||0)+' ml'):it.accId==='sol_phen'?((it.nbU||0)+' unité'+((it.nbU||0)>1?'s':'')):it.accId==='iso_sol'?((it.nbU||0)+' colis'):it.accId==='lisse'?((it.nbU||0)+' barre'+((it.nbU||0)>1?'s':'')+' 3m'):String(it.nbU||it.qty||1); }
 // ── Réaffectation d'une ligne à un autre fournisseur, pour ce devis seulement ──
 // clé 'm:<id de ligne du métré>' ou 'd:<index de l'article du devis>' ; fou vide = retour au fournisseur du catalogue
 // Nom canonique d'un fournisseur : celui du catalogue (ex. « Celtek ») même si la base Fournisseurs l'écrit « CELTEK »
@@ -5748,6 +5878,7 @@ function panneauxDevisLignes(pans, p){
   return out;
 }
 function devisDesigAcc(it){ // libellé + détail montrés au CLIENT (aperçu + PDF) ; le détail de commande reste dans l'app
+  if(it.accId==='profil') return {label:it.label||'', meta:''};
   if(it.accId==='sol_phen') return {label:'Sol phénolique 100mm'+(it.piece?' — '+it.piece:''), meta:fmt(parseFloat(it.qty)||0)+' m² — sur chevrons PVC inclus'};
   if(it.accId==='tole') return {label:'Tôle larmée 4mm', meta:fmt(parseFloat(it.qty)||0)+' m²'}; // sans nombre ni format de tôles côté client
   if(it.accId==='ecrou_pom') return {label:'Pose écrou POM pour reprise plafond', meta:'Suspension des plafonds existants à la structure, par tige filetée et écrou POM traversant'};
@@ -7545,13 +7676,14 @@ function genDecoupePDF(){ if(porBloque('les cotes de découpe')) return;
   // Bandeau explicatif
   doc.setFillColor(248,247,244); doc.setDrawColor(222,220,214); doc.setLineWidth(0.35);
   doc.roundedRect(ML,y,TW,15,2.5,2.5,'FD');
-  sf(true,7.5,DGREY); doc.text('Réservation à découper dans le panneau = passage de la porte + cote de découpe.', ML+4, y+6);
-  sf(false,7.5,GREY); doc.text('Toutes les cotes en millimètres, indiquées largeur × hauteur.', ML+4, y+11);
+  const fCols=porDecoupeCols();
+  sf(true,7.5,DGREY); doc.text('Réservation à découper dans le panneau = passage de la porte + cote de découpe du fabricant (entre parenthèses).', ML+4, y+6);
+  sf(false,7.5,GREY); doc.text(fCols.length===1 ? ('Portes '+fCols[0].nom+'. En millimètres, largeur × hauteur.') : 'Fournisseur des portes non choisi : les deux variantes sont données (Acora / Coldkit). En millimètres, largeur × hauteur.', ML+4, y+11);
   y+=15+6;
 
   // En-tête tableau
-  const headers=['Réf.','Pièce','Type de porte','Passage','Découpe','Réservation à découper'];
-  const cw=[12,40,46,24,22,38];
+  const headers=['Réf.','Pièce','Type de porte','Passage'].concat(fCols.length===1?['Réservation à découper']:fCols.map(c=>'Réservation '+c.nom));
+  const cw=fCols.length===1?[12,40,50,30,50]:[12,34,42,26,34,34];
   fillR(ML,y,TW,7,NAVY);
   let cx=ML;
   headers.forEach((h,i)=>{ sf(true,7,WHITE); if(i>=3) doc.text(h,cx+cw[i]-2,y+4.8,{align:'right'}); else doc.text(h,cx+2,y+4.8); cx+=cw[i]; });
@@ -7559,23 +7691,23 @@ function genDecoupePDF(){ if(porBloque('les cotes de découpe')) return;
 
   let anyNC=false;
   portes.forEach((it,idx)=>{
-    const r=porReservation(it);
-    const d=POR_DECOUPE[porDecoupeCode(it)];
-    let passage='—', decoupe='—', reserv='—';
-    if(r.statut==='ok'){ passage=((it.v2&&it._l1&&it._l2)?(it._l1+'+'+it._l2+' ('+r.passL+')'):r.passL)+' × '+r.passH; decoupe='+'+r.addL+' × +'+r.addH; reserv=r.resL+' × '+r.resH; }
-    else if(r.statut==='rideau'){ reserv='pas de découpe'; }
-    else if(r.statut==='dim'){ passage='à saisir'; decoupe='+'+d.l+' × +'+d.h; reserv='saisir les dims'; }
-    else { anyNC=true; passage=(!isNaN(parseFloat(it._larg))&&!isNaN(parseFloat(it._haut)))?(((it.v2&&it._l1&&it._l2)?(it._l1+'+'+it._l2+' ('+Math.round(it._larg)+')'):Math.round(it._larg))+' × '+Math.round(it._haut)):'—'; decoupe='?'; reserv='cote à définir'; }
-    const cells=[it.ref||'', it.piece||'—', porTypeName(it), passage, decoupe, reserv];
-    const wrapped=cells.map((c,i)=>doc.splitTextToSize(String(c==null?'':c), cw[i]-4));
+    const rs=fCols.map(c=>porReservation(it,c.k));
+    if(rs.some(r=>r.statut==='nc')) anyNC=true;
+    const passage=porReservation(it).statut==='rideau'?'—':porPassageTxt(it);
+    const cells=[it.ref||'', it.piece||'—', porTypeName(it), passage].concat(rs.map(porReservTxt));
+    const wrapped=cells.map((c,i)=>[].concat(...String(c==null?'':c).split('\n').map(s=>doc.splitTextToSize(s, cw[i]-4))));
     const maxLines=Math.max(1,...wrapped.map(w=>w.length));
     const rh=Math.max(8, maxLines*3.8+3);
     if(y+rh>276){doc.addPage();y=15;}
     if(idx%2===1) fillR(ML,y,TW,rh,[248,248,247]);
     cx=ML;
     wrapped.forEach((lines,i)=>{
-      const emph=(i===5 && r.statut==='ok');
-      sf(emph, emph?8.5:7, i===0?GREY:(emph?NAVY:DGREY));
+      const emph=(i>=4 && rs[i-4].statut==='ok');
+      if(i>=4){ // réservation en gras, cote du fabricant en petit dessous
+        lines.forEach((ln,k)=>{ const sub=/^\(/.test(ln); sf(emph&&!sub, sub?6.5:(emph?8.5:7), sub?GREY:(emph?NAVY:DGREY)); doc.text(ln,cx+cw[i]-2,y+5+k*3.8,{align:'right'}); });
+        cx+=cw[i]; return;
+      }
+      sf(false, 7, i===0?GREY:DGREY);
       if(i>=3) doc.text(lines,cx+cw[i]-2,y+5,{align:'right'});
       else doc.text(lines,cx+2,y+5);
       cx+=cw[i];
@@ -7584,7 +7716,7 @@ function genDecoupePDF(){ if(porBloque('les cotes de découpe')) return;
     y+=rh;
   });
 
-  if(anyNC){ y+=5; sf(false,7,GREY); doc.text('« cote à définir » : portes coupe-feu — cotes de découpe non encore renseignées.', ML+2, y); y+=4; }
+  if(anyNC){ y+=5; sf(false,7,GREY); doc.text('« cote à définir » : cote non relevée pour ce fabricant (coupe-feu ; chez Acora : coulissantes et châssis).', ML+2, y); y+=4; }
 
   // Pied de page
   const pc=doc.internal.getNumberOfPages();
@@ -7620,20 +7752,26 @@ function genRecapPDF(){ if(porBloque('le récap poseur')) return;
   if(devisNum){ const rVal=devisNum+(projetNom?' — '+projetNom:''); sf(true,8.5,DGREY); const wRV=doc.getTextWidth(rVal); doc.text(rVal, MR, y+25, {align:'right'}); sf(false,8.5,GREY); doc.text('Réf. Devis :', MR-wRV-2, y+25, {align:'right'}); }
   y+=logoH+5; hline(y,[228,226,222],0.4); y+=6;
 
-  function section(title, heads, cw, rowArrays, alignFrom, emphCol, emptyMsg){
+  function section(title, heads, cw, rowArrays, alignFrom, emphCol, emptyMsg, resvMode){
     if(y+20>282){ doc.addPage(); y=15; }
     fillR(ML,y,TW,7,NAVY); sf(true,8.5,WHITE); doc.text(title, ML+3, y+4.9); y+=7;
     if(!rowArrays.length){ sf(false,8,GREY); doc.text(emptyMsg||'Aucun élément.', ML+3, y+6); y+=11; return; }
     fillR(ML,y,TW,6,LGREY); let cx=ML;
     heads.forEach((h,i)=>{ sf(true,6.5,GREY); if(i>=alignFrom) doc.text(h,cx+cw[i]-2,y+4.1,{align:'right'}); else doc.text(h,cx+2,y+4.1); cx+=cw[i]; }); y+=6;
     rowArrays.forEach((cells,idx)=>{
-      const wrapped=cells.map((c,i)=>doc.splitTextToSize(String(c==null?'':c), cw[i]-4));
+      const wrapped=cells.map((c,i)=>[].concat(...String(c==null?'':c).split('\n').map(s=>doc.splitTextToSize(s, cw[i]-4))));
       const maxLines=Math.max(1,...wrapped.map(w=>w.length));
       const rh=Math.max(7, maxLines*3.7+2.5);
       if(y+rh>282){ doc.addPage(); y=15; }
       if(idx%2===1) fillR(ML,y,TW,rh,[248,248,247]);
       cx=ML;
-      wrapped.forEach((lines,i)=>{ const emph=(i===emphCol); sf(emph, emph?8:7, i===0&&emphCol!==0?DGREY:(emph?NAVY:DGREY)); if(i>=alignFrom) doc.text(lines,cx+cw[i]-2,y+4.6,{align:'right'}); else doc.text(lines,cx+2,y+4.6); cx+=cw[i]; });
+      wrapped.forEach((lines,i)=>{
+        if(resvMode && i>=emphCol){ // réservation (gras) + cote du fabricant (petit, entre parenthèses)
+          const ok=/^\d/.test(lines[0]||'');
+          lines.forEach((ln,k)=>{ const sub=/^\(/.test(ln); sf(ok&&!sub, sub?6.5:(ok?8:7), sub?GREY:(ok?NAVY:DGREY)); doc.text(ln,cx+cw[i]-2,y+4.6+k*3.7,{align:'right'}); });
+          cx+=cw[i]; return;
+        }
+        const emph=(i===emphCol); sf(emph, emph?8:7, i===0&&emphCol!==0?DGREY:(emph?NAVY:DGREY)); if(i>=alignFrom) doc.text(lines,cx+cw[i]-2,y+4.6,{align:'right'}); else doc.text(lines,cx+2,y+4.6); cx+=cw[i]; });
       doc.setDrawColor(...LGREY); doc.setLineWidth(0.25); doc.line(ML,y+rh,ML+TW,y+rh);
       y+=rh;
     });
@@ -7642,16 +7780,13 @@ function genRecapPDF(){ if(porBloque('le récap poseur')) return;
 
   // §1 — Portes & cotes de découpe
   const portes=items.filter(i=>i.type==='por');
+  const fCols=porDecoupeCols();
   const porRows=portes.map(it=>{
-    const r=porReservation(it), d=POR_DECOUPE[porDecoupeCode(it)];
-    let passage='—',decoupe='—',reserv='—';
-    if(r.statut==='ok'){ passage=((it.v2&&it._l1&&it._l2)?(it._l1+'+'+it._l2+' ('+r.passL+')'):r.passL)+' × '+r.passH; decoupe='+'+r.addL+' × +'+r.addH; reserv=r.resL+' × '+r.resH; }
-    else if(r.statut==='rideau'){ reserv='pas de découpe'; }
-    else if(r.statut==='dim'){ passage='à saisir'; decoupe='+'+d.l+' × +'+d.h; reserv='saisir dims'; }
-    else { passage=(!isNaN(parseFloat(it._larg))&&!isNaN(parseFloat(it._haut)))?(((it.v2&&it._l1&&it._l2)?(it._l1+'+'+it._l2+' ('+Math.round(it._larg)+')'):Math.round(it._larg))+' × '+Math.round(it._haut)):'—'; decoupe='?'; reserv='cote à définir'; }
-    return [it.ref||'', it.piece||'—', porTypeName(it), passage, decoupe, reserv];
+    const passage=porReservation(it).statut==='rideau'?'—':porPassageTxt(it);
+    return [it.ref||'', it.piece||'—', porTypeName(it), passage].concat(fCols.map(c=>porReservTxt(porReservation(it,c.k))));
   });
-  section('1 — Portes & cotes de découpe', ['Réf.','Pièce','Type','Passage','Découpe','Réservation'], [12,34,42,24,22,48], porRows, 3, 5, 'Aucune porte dans ce devis.');
+  section('1 — Portes & cotes de découpe'+(fCols.length===1?' (portes '+fCols[0].nom+')':''), ['Réf.','Pièce','Type','Passage'].concat(fCols.length===1?['Réservation']:fCols.map(c=>'Réservation '+c.nom)), fCols.length===1?[12,34,46,30,60]:[12,32,42,28,34,34], porRows, 3, 4, 'Aucune porte dans ce devis.', true);
+  if(portes.length){ sf(false,6.5,GREY); doc.text(fCols.length===1?('Réservation = passage + cote de découpe du fabricant (entre parenthèses) : portes '+fCols[0].nom+'.'):'Fournisseur des portes non choisi (Commande portes) : variantes Acora et Coldkit. Couper selon le fabricant des portes livrées.', ML+2, y-2.5); y+=2; }
 
   // §2 — Panneaux
   const pans=items.filter(i=>i.type==='pan');
