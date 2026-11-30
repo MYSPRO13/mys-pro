@@ -1582,6 +1582,7 @@ function togglePwd(){
         </div>
         <div id="cp-list" style="overflow-y:auto;max-height:240px;padding:.375rem 0"></div>
         <div style="border-top:1px solid var(--border2);padding:.5rem .875rem">
+          <button onclick="G('client-picker').style.display='none';openModal('client')" style="font-size:11px;color:var(--blue);background:none;border:none;cursor:pointer;font-family:'DM Sans',sans-serif;padding:0;margin-right:14px">+ Nouveau client</button>
           <button onclick="openClientPickerPon()" style="font-size:11px;color:var(--blue);background:none;border:none;cursor:pointer;font-family:'DM Sans',sans-serif;padding:0">+ Client ponctuel</button>
         </div>
       </div>
@@ -5168,12 +5169,29 @@ let cliView=(function(){ try{ return localStorage.getItem('mys_cli_view')||'fav'
 const CLI_GRP_AUTO=[['Intermarché',/intermarch[eé]|\bITM\b/i]];
 function cliGroupe(c){ if(!c) return ''; if(c.groupe) return String(c.groupe).trim(); const t=(c.enseigne||'')+' '+(c.nom||''); const g=CLI_GRP_AUTO.find(([,rx])=>rx.test(t)); return g?g[0]:''; }
 function cliGroupes(){ const set=new Set(); CLI.forEach(c=>{ const g=cliGroupe(c); if(g) set.add(g); }); CLI_GRP_AUTO.forEach(([g])=>set.add(g)); return [...set].sort((a,b)=>a.localeCompare(b)); }
+// « Récents » (demande Clément 30/11/2026) : clients enregistrés depuis 1 mois, les plus récents en premier.
+// Nouvelle fiche → champ cree (date ISO). Fiches créées avant : pas de date → on prend la date du 1er devis fait pour ce client
+// (CLI_DATE_DEVIS, rechargée à chaque ouverture de l'app, jamais enregistrée dans la fiche).
+const CLI_RECENT_J=31;
+let CLI_DATE_DEVIS={full:{},nom:{}};
+function cliCle(c){ return ((c&&c.nom)||'').trim().toLowerCase()+'|'+((c&&c.enseigne)||'').trim().toLowerCase(); }
+function cliDate(c){ if(!c) return null; let t=c.cree?Date.parse(c.cree):NaN; if(isNaN(t)){ const d=CLI_DATE_DEVIS.full[cliCle(c)]||CLI_DATE_DEVIS.nom[((c.nom||'').trim().toLowerCase())]; t=d?Date.parse(d):NaN; } return isNaN(t)?null:t; }
+function cliRecent(c){ const t=cliDate(c); return t!=null && (Date.now()-t)<=CLI_RECENT_J*864e5; }
+async function cliChargerDatesDevis(){
+  try{
+    const rows=await sbFetch('/rest/v1/devis?select=client,created_at&order=created_at.asc');
+    const full={}, nom={};
+    (rows||[]).forEach(r=>{ const c=r&&r.client; if(!c||!c.nom||!r.created_at) return; const k=cliCle(c), n=String(c.nom).trim().toLowerCase(); if(!full[k]) full[k]=r.created_at; if(!nom[n]) nom[n]=r.created_at; });
+    CLI_DATE_DEVIS={full,nom};
+    try{ renCli(); }catch(e){}
+  }catch(e){ console.warn('Dates des clients (devis) :',e); }
+}
 function cliSetView(v){ cliView=v; try{ localStorage.setItem('mys_cli_view',v); }catch(e){} renCli(); }
 function cliFav(i){ const c=CLI[i]; if(!c) return; c.fav=!c.fav; renCli(); sauvegarderContacts(); showToast(c.fav?(cliLabel(c)+' épinglé en favori'):(cliLabel(c)+' retiré des favoris')); }
 function renCliChips(){
   const box=G('cli-chips'); if(!box) return;
   const nFav=CLI.filter(c=>c.fav).length;
-  const chips=[['fav','★ Favoris',nFav]];
+  const chips=[['fav','★ Favoris',nFav],['recents','Récents',CLI.filter(cliRecent).length]];
   cliGroupes().forEach(g=>chips.push(['g:'+g,g,CLI.filter(c=>cliGroupe(c)===g).length]));
   chips.push(['tous','Tous',CLI.length]);
   box.innerHTML=chips.map(([k,lab,n])=>`<button class="cli-chip${cliView===k?' active':''}" onclick="cliSetView('${k.replace(/'/g,"\\'")}')">${esc(lab)}<span class="n">${n}</span></button>`).join('');
@@ -5186,12 +5204,14 @@ function renCli(){
   let l=[...CLI], hint='';
   if(q){ l=l.filter(c=>cliLabel(c).toLowerCase().includes(q)||(c.nom||'').toLowerCase().includes(q)||(c.ville||'').toLowerCase().includes(q)||cliGroupe(c).toLowerCase().includes(q)); hint='Recherche dans tous les clients'; }
   else if(cliView==='fav'){ if(nFav){ l=l.filter(c=>c.fav); } else { hint='Aucun favori pour l\'instant : clique ☆ sur une fiche pour l\'épingler ici. En attendant, tous les clients sont affichés.'; } }
+  else if(cliView==='recents'){ l=l.filter(cliRecent); hint='Clients enregistrés depuis 1 mois, les plus récents en premier (fiches plus anciennes : date de leur premier devis).'; }
   else if(cliView.startsWith('g:')){ const g=cliView.slice(2); l=l.filter(c=>cliGroupe(c)===g); hint=`Groupe ${g} : fiches dont l'enseigne ou la raison sociale contient « ${g} », ou tagguées « ${g} » dans la fiche.`; }
-  l.sort((a,b)=>sortAZ?cliLabel(a).localeCompare(cliLabel(b)):cliLabel(b).localeCompare(cliLabel(a)));
+  if(cliView==='recents'&&!q) l.sort((a,b)=>(cliDate(b)||0)-(cliDate(a)||0));
+  else l.sort((a,b)=>sortAZ?cliLabel(a).localeCompare(cliLabel(b)):cliLabel(b).localeCompare(cliLabel(a)));
   const grid=G('grid-cli');
   const hintHtml=hint?`<div class="cli-hint" style="grid-column:1/-1">${hint}</div>`:'';
   if(!l.length){grid.innerHTML=hintHtml+'<div class="no-results" style="grid-column:1/-1">'+(q?'Aucun résultat pour cette recherche':'Aucun client dans cette vue')+'</div>';G('cnt-cli').textContent=CLI.length;return;}
-  grid.innerHTML=hintHtml+l.map(c=>{const i=CLI.indexOf(c); const g=cliGroupe(c);return`<div class="client-card"><div class="cc-top"><div class="cc-avatar">${ini(cliLabel(c))}</div><div class="cc-actions"><button class="cc-btn fav${c.fav?' on':''}" title="${c.fav?'Retirer des favoris':'Épingler en favori'}" onclick="cliFav(${i})">${c.fav?'★':'☆'}</button><button class="cc-btn use" onclick="setClient(CLI[${i}])">Utiliser</button><button class="cc-btn" title="Modifier" onclick="openModal('client',${i})">✎</button><button class="cc-btn del" onclick="delCli(${i})">×</button></div></div><div class="cc-name">${cliLabel(c)}</div>${cliSub(c)?`<div class="cc-sub">${cliSub(c)}</div>`:''}<div class="cc-detail">${[c.adresse,c.cp&&c.ville?c.cp+' '+c.ville:''].filter(Boolean).join('<br>')}${c.tel?'<br>'+c.tel:''}</div>${c.fav?'<span class="cc-tag tag-fav">★ Favori</span>':''}${g?`<span class="cc-tag tag-grp">${esc(g)}</span>`:''}</div>`;}).join('');
+  grid.innerHTML=hintHtml+l.map(c=>{const i=CLI.indexOf(c); const g=cliGroupe(c);return`<div class="client-card"><div class="cc-top"><div class="cc-avatar">${ini(cliLabel(c))}</div><div class="cc-actions"><button class="cc-btn fav${c.fav?' on':''}" title="${c.fav?'Retirer des favoris':'Épingler en favori'}" onclick="cliFav(${i})">${c.fav?'★':'☆'}</button><button class="cc-btn use" onclick="setClient(CLI[${i}])">Utiliser</button><button class="cc-btn" title="Modifier" onclick="openModal('client',${i})">✎</button><button class="cc-btn del" onclick="delCli(${i})">×</button></div></div><div class="cc-name">${cliLabel(c)}</div>${cliSub(c)?`<div class="cc-sub">${cliSub(c)}</div>`:''}<div class="cc-detail">${[c.adresse,c.cp&&c.ville?c.cp+' '+c.ville:''].filter(Boolean).join('<br>')}${c.tel?'<br>'+c.tel:''}</div>${c.fav?'<span class="cc-tag tag-fav">★ Favori</span>':''}${g?`<span class="cc-tag tag-grp">${esc(g)}</span>`:''}${(cliView==='recents'&&!q&&cliDate(c))?`<span class="cc-tag" style="background:var(--bg2);color:var(--text2)">${c.cree?'ajouté le':'1er devis le'} ${new Date(cliDate(c)).toLocaleDateString('fr-FR')}</span>`:''}</div>`;}).join('');
   G('cnt-cli').textContent=CLI.length;
 }
 function togSort(){sortAZ=!sortAZ;G('sort-btn').textContent=sortAZ?'A → Z':'Z → A';G('sort-btn').classList.toggle('active',sortAZ);renCli();}
@@ -5275,6 +5295,8 @@ function confModal(){
     e=Object.assign({},base,{contact:cont});
     if(modType==='client'){ e.enseigne=G('m-ens').value.trim(); e.groupe=(G('m-grp')?.value||'').trim(); } // enseigne / établissement + groupe (facultatifs)
   }
+  const nouveauClient=(modType==='client' && !(modIdx!=null && list[modIdx]));
+  if(nouveauClient) e.cree=new Date().toISOString(); // date d'enregistrement → onglet « Récents »
   if(modIdx!=null && list[modIdx]) Object.assign(list[modIdx],e); // modification en place
   else list.push(e);
   if(modType==='client') list.sort((a,b)=>cliLabel(a).localeCompare(cliLabel(b)));
@@ -5285,6 +5307,7 @@ function confModal(){
   else { renFou(); try{ initCmdSelects(); }catch(err){} }
   closeModal();
   sauvegarderContacts(); // persiste dans Supabase (sinon perdu au rechargement)
+  if(nouveauClient){ setClient(e); showToast(cliLabel(e)+' ajouté et sélectionné pour le devis'); } // plus besoin de le rechercher dans la liste
 }
 function delCli(i){ if(!confirm('Supprimer ce client ?')) return; CLI.splice(i,1); renCli(); sauvegarderContacts(); }
 function delPos(i){ if(!confirm('Supprimer ce poseur ?')) return; POS.splice(i,1); renPos(); initMissionSelect(); sauvegarderContacts(); }
@@ -6658,6 +6681,7 @@ async function chargerMatricesContacts(){
       if(Array.isArray(v.fournisseurs)&&v.fournisseurs.length){ FOU.length=0; v.fournisseurs.forEach(f=>FOU.push(f)); }
       try{renCli();}catch(e){} try{renPos();}catch(e){} try{renApp();}catch(e){} try{renFou();}catch(e){}
       try{initCmdSelects();}catch(e){} try{initMissionSelect();}catch(e){}
+      cliChargerDatesDevis(); // onglet « Récents » : date du 1er devis des fiches sans date (en arrière-plan)
     }
     else if(CLI.length){ await upsertParam(CONTACTS_KEY,{clients:CLI,poseurs:POS,apporteurs:APP,fournisseurs:FOU}); seeded=true; }
   }catch(e){ console.warn('Chargement contacts:',e); }
