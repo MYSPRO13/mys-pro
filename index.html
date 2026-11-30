@@ -2763,17 +2763,19 @@ const ISO_SOL = { achat:18.40, pose:6.00, couches:2, colisM2:3.75, plaquesParCol
 //   acier laqué blanc RAL 9010 (75/100) : cornière int. 50×50 (dév. 100) en 3 m = 8,53 € ; cornière ext. 150×50 (dév. 200) en 3 m = 17,06 € → 28,43 €/m²
 //   inox brossé 15/10 : 2,16 m × dév. 195 = 32,19 € ; 2,16 m × dév. 175 = 28,89 € ; 2,16 m × dév. 192 = 31,68 € (factures du 28/09/2026) → 76,43 €/m²
 // Cornières 50 × 50 à 50 × 250 ; U d'habillage 30 × fond × 30, fond = épaisseur du panneau + 2 (panneaux 40 à 150 mm, choix de Clément 30/11/2026).
-// Pose : 5 €/ml par défaut (estimation : un poseur à 400 €/j pose environ 80 ml par jour), modifiable sur chaque ligne.
+// Tarifs dans Paramètres › Accessoires › Cornières & habillages (lignes pliage_inox / pliage_ral9010) : achat au m² développé,
+// pose au ml (5 €/ml par défaut : un poseur à 400 €/j pose environ 80 ml par jour). Quantité saisie en NOMBRE de barres de 3 m.
 // Prix de la barre, achat au ml et pose FIGÉS sur la ligne à l'ajout : un devis déjà fait garde ses prix si les tarifs changent.
 const PROFIL_MAT = {
-  inox:    {label:'Inox brossé 15/10', court:'inox brossé 15/10', m2:76.43, fou:"La Maison de l'Étancheur"},
-  ral9010: {label:'Acier laqué blanc RAL 9010', court:'acier laqué blanc RAL 9010', m2:28.43, fou:"La Maison de l'Étancheur"},
+  inox:    {label:'Inox brossé 15/10', court:'inox brossé 15/10', px:'pliage_inox', fou:"La Maison de l'Étancheur"},
+  ral9010: {label:'Acier laqué blanc RAL 9010', court:'acier laqué blanc RAL 9010', px:'pliage_ral9010', fou:"La Maison de l'Étancheur"},
 };
 const PROFIL_BARRE = 3;
 const PROFIL_CORN = [50,100,150,200,250];
 const PROFIL_U = [{ep:40,f:42},{ep:60,f:62},{ep:80,f:82},{ep:100,f:102},{ep:150,f:152}];
 const PROFIL_U_AILE = 30;
-const PROFIL_POSE = 5;
+function profilM2(mat){ return accPxNum('a',(PROFIL_MAT[mat]||PROFIL_MAT.inox).px); }
+function profilPose(mat){ return accPxNum('p',(PROFIL_MAT[mat]||PROFIL_MAT.inox).px); }
 function profilSpec(prof,dim,cote){
   if(prof==='corn'){ const b=+dim; if(!PROFIL_CORN.includes(b)) return null; const ext=cote!=='int';
     return {dev:50+b, plis:1, cotes:`50 × ${b} mm`, nom:`Cornière d'angle ${ext?'extérieur':'intérieur'}`, suffixe:'', cmd:`cornière ${ext?'ext.':'int.'} 50 × ${b} mm`}; }
@@ -2781,7 +2783,7 @@ function profilSpec(prof,dim,cote){
     return {dev:A+u.f+A, plis:2, cotes:`${A} × ${u.f} × ${A} mm`, nom:"U d'habillage", suffixe:` (panneau ${u.ep} mm)`, cmd:`U d'habillage ${A} × ${u.f} × ${A} mm`}; }
   return null;
 }
-function profilPrix(mat,dev){ const M=PROFIL_MAT[mat]||PROFIL_MAT.inox; const barre=r2(dev/1000*PROFIL_BARRE*M.m2); return {barre, ml:r2(barre/PROFIL_BARRE)}; }
+function profilPrix(mat,dev){ const M=PROFIL_MAT[mat]||PROFIL_MAT.inox; const barre=r2(dev/1000*PROFIL_BARRE*profilM2(mat)); return {barre, ml:r2(barre/PROFIL_BARRE)}; }
 function profilVenteMl(achatMl,pose){ const p=P(); return r2((achatMl+(p.mode==='journee'?0:pose))*((p.coef)||1.5)); }
 
 
@@ -3086,7 +3088,7 @@ function renderDeposeCfg(){
 // saisis dans Paramètres et stockés dans Supabase (params_prix : acc_a_<id> / acc_p_<id>).
 const ACC_CATS = [
   ['usol',    'U de sol'],
-  ['corn',    'Cornières & habillages laqués'],
+  ['corn',    'Cornières & habillages (laqués et inox)'],
   ['etanch',  'Étanchéité, colle & visserie'],
   ['plinthe', "Plinthes & congés d'angle"],
   ['sol',     'Sols & plaques'],
@@ -3122,6 +3124,8 @@ const ACC_DEFAULTS = [
   {id:'uhab_30x62', cat:'corn', fou:"La Maison de l'Étancheur", u:'barre 3 m', nom:"U d'habillage RAL 9010 30 × 62 × 30 × 3000 mm"},
   {id:'uhab_30x82', cat:'corn', fou:"La Maison de l'Étancheur", u:'barre 3 m', nom:"U d'habillage RAL 9010 30 × 82 × 30 × 3000 mm"},
   {id:'plat_hab_100', cat:'corn', fou:"La Maison de l'Étancheur", u:'barre 3 m', nom:"Plat d'habillage laqué RAL 9010 100 × 3000 mm"},
+  {id:'pliage_inox',    cat:'corn', fou:"La Maison de l'Étancheur", u:'achat au m² développé · pose au ml', nom:'Cornière ou U sur mesure — inox brossé 15/10', defA:76.43, defP:5},
+  {id:'pliage_ral9010', cat:'corn', fou:"La Maison de l'Étancheur", u:'achat au m² développé · pose au ml', nom:'Cornière ou U sur mesure — acier laqué blanc RAL 9010', defA:28.43, defP:5},
   // ── Étanchéité, colle & visserie ──
   {id:'silicone_blanc', cat:'etanch', fou:'SIL3TEC', u:'cartouche', nom:'Silicone blanc 300 ml'},
   {id:'silicone_noir',  cat:'etanch', fou:'SIL3TEC', u:'cartouche', nom:'Silicone noir 300 ml'},
@@ -3549,6 +3553,7 @@ function editAccItem(i){
   // Anciennes lignes sans formVals : on reconstruit ce qu'on peut
   let vals=it.formVals;
   if(!vals && pid==='te_reprise') vals={'af-ter-ml':it.ml,'af-ter-h':it.hauteur};
+  if(vals && pid==='profil' && !('af-pf-nb' in vals)) vals=Object.assign({},vals,{'af-pf-nb':it.nbU||Math.ceil((parseFloat(vals['af-pf-ml'])||0)/3)||1});
   if(vals && pid==='tole' && !('af-tole-mode' in vals)){ // ancienne ligne tôle : surface seule + ancien code de format (2 / 3.125 / 4.5)
     const f=toleFormat(vals['af-tole-fmt']); vals=Object.assign({},vals,{'af-tole-mode':'surf','af-tole-fmt':f?f.k:'auto'});
   }
@@ -3644,8 +3649,7 @@ function renderAccForm(pid){
       <div id="af-pf-bc" style="font-size:12px;color:var(--text2);margin-bottom:.625rem"></div>
       <div id="af-pf-step"></div>
       <div id="af-pf-final" style="display:none">
-        <div class="acc-field"><label>Longueur totale</label><input type="number" id="af-pf-ml" value="3" min="0" step="0.5" oninput="calcProfil()"><span class="acc-unit">ml</span></div>
-        <div class="acc-field"><label>Pose</label><input type="number" id="af-pf-pose" value="${PROFIL_POSE}" min="0" step="0.5" oninput="calcProfil()"><span class="acc-unit">€/ml</span></div>
+        <div class="acc-field"><label id="af-pf-lab-nb">Nombre de cornières</label><input type="number" id="af-pf-nb" value="1" min="1" step="1" oninput="calcProfil()"><span class="acc-unit">× 3 m</span></div>
         <div class="acc-result" id="af-res-pf">—</div>
       </div>`,
     corn_ext:`<div class="acc-field"><label>Longueur totale (ML)</label><input type="number" id="af-ce-ml" value="0" min="0" step="0.5" oninput="calcCornExt()"><span class="acc-unit">m</span></div>
@@ -3681,15 +3685,14 @@ function profilPick(k,val){
 function profilBack(k){ const e=G('af-pf-'+k); if(e) e.value=''; calcProfil(); }
 function profilCalc(){
   const v=profilVals(), M=PROFIL_MAT[v.mat], S=profilSpec(v.prof,v.dim,v.cote);
-  const ml=Math.max(0,parseFloat(G('af-pf-ml')?.value)||0);
-  const poseRaw=G('af-pf-pose')?.value, pose=(poseRaw===''||poseRaw==null)?PROFIL_POSE:Math.max(0,parseFloat(poseRaw)||0);
+  const nb=Math.max(0,parseInt(G('af-pf-nb')?.value)||0), ml=nb*PROFIL_BARRE, pose=profilPose(v.mat);
   const complet=!!(M&&S&&(v.prof!=='corn'||v.cote));
   if(!complet) return {ok:false, complet:false, err:'Choisir le matériau, le profil et la dimension.', v};
-  const px=profilPrix(v.mat,S.dev), barres=Math.ceil(Math.round(ml/PROFIL_BARRE*1e6)/1e6);
-  return { ok:ml>0, complet:true, err:ml>0?'':'Saisir la longueur en mètres linéaires.', v, M, S, ml, pose, barres, barre:px.barre, achatMl:px.ml,
+  const px=profilPrix(v.mat,S.dev), barres=nb;
+  return { ok:nb>0, complet:true, err:nb>0?'':'Saisir le nombre de barres.', v, M, S, ml, pose, barres, barre:px.barre, achatMl:px.ml, m2:profilM2(v.mat),
     label:`${S.nom} ${M.court} — ${S.cotes}${S.suffixe}`,
-    meta:`${fmt(ml)} ml — ${barres} barre${barres>1?'s':''} de 3 m`,
-    cmdDetail:`développé ${S.dev} mm, ${S.plis} pli${S.plis>1?'s':''} — pour ${fmt(ml)} ml` };
+    meta:`${barres} barre${barres>1?'s':''} de 3 m = ${fmt(ml)} ml`,
+    cmdDetail:`développé ${S.dev} mm, ${S.plis} pli${S.plis>1?'s':''}` };
 }
 function calcProfil(){
   const v=profilVals(), stepEl=G('af-pf-step'), bc=G('af-pf-bc'), fin=G('af-pf-final'); if(!stepEl) return;
@@ -3702,11 +3705,11 @@ function calcProfil(){
   if(v.dim) segs.push(seg('dim',v.prof==='corn'?`50 × ${v.dim}`:`fond ${v.dim}`));
   if(v.prof==='corn'&&v.cote) segs.push(seg('cote',v.cote==='int'?'Intérieure':'Extérieure'));
   if(bc) bc.innerHTML=segs.length?segs.join(' <span style="color:var(--text3)">›</span> '):'';
-  const pose=(()=>{ const r=G('af-pf-pose')?.value; return (r===''||r==null)?PROFIL_POSE:Math.max(0,parseFloat(r)||0); })();
+  const pose=profilPose(v.mat||'inox');
   const btn=(fn,lab,hint)=>`<button type="button" class="choice" onclick="${fn}"><div class="ch-label">${lab}</div><div class="ch-hint">${hint}</div></button>`;
   const prixHint=(dev)=>{ const px=profilPrix(v.mat,dev); return `dév. ${dev} mm · <b>${fmt(profilVenteMl(px.ml,pose))} €/ml</b>`; };
   let h='';
-  if(!M) h=`<div class="step-label">Matériau</div><div class="choices">${Object.entries(PROFIL_MAT).map(([k,m])=>btn(`profilPick('mat','${k}')`,m.label,`${fmt(m.m2)} €/m² développé`)).join('')}</div>`;
+  if(!M) h=`<div class="step-label">Matériau</div><div class="choices">${Object.entries(PROFIL_MAT).map(([k,m])=>btn(`profilPick('mat','${k}')`,m.label,`${fmt(profilM2(k))} €/m² développé`)).join('')}</div>`;
   else if(!v.prof) h=`<div class="step-label">Profil</div><div class="choices">${btn(`profilPick('prof','corn')`,'Cornière','Angle intérieur ou extérieur')}${btn(`profilPick('prof','u')`,"U d'habillage",'Chant de panneau, tour de passage')}</div>`;
   else if(!v.dim) h=v.prof==='corn'
     ? `<div class="step-label">Dimension (barres de 3 m)</div><div class="choices">${PROFIL_CORN.map(b=>btn(`profilPick('dim','${b}')`,`50 × ${b}`,prixHint(50+b))).join('')}</div>`
@@ -3715,12 +3718,13 @@ function calcProfil(){
   stepEl.innerHTML=h;
   const c=profilCalc();
   if(fin) fin.style.display=c.complet?'':'none';
+  const lnb=G('af-pf-lab-nb'); if(lnb) lnb.textContent=v.prof==='u'?'Nombre de U':'Nombre de cornières';
   const ab=G('acc-add-btn'); if(ab) ab.style.display=c.complet?'':'none';
   const r=G('af-res-pf'); if(!r||!c.complet) return;
   const p=P(), coef=(p.coef)||1.5, venteMl=profilVenteMl(c.achatMl,c.pose);
-  let t=`<b>${c.label}</b><br>Barre de 3 m : ${fmt(c.barre)} € (développé ${c.S.dev} mm à ${fmt(c.M.m2)} €/m², ${c.M.fou}) → achat ${fmt(c.achatMl)} €/ml`
+  let t=`<b>${c.label}</b><br>Barre de 3 m : ${fmt(c.barre)} € (développé ${c.S.dev} mm à ${fmt(c.m2)} €/m², ${c.M.fou}) → achat ${fmt(c.achatMl)} €/ml`
     +(p.mode==='journee'?' — pose dans la journée':` + pose ${fmt(c.pose)} €/ml`)+` → vente <b>${fmt(venteMl)} €/ml HT</b> au coef ${String(coef).replace('.',',')}`;
-  t+=c.ok?`<br>${fmt(c.ml)} ml → ${c.barres} barre${c.barres>1?'s':''} de 3 m à commander → <b>${fmt(r2(venteMl*c.ml))} € HT</b>`:`<br>${c.err}`;
+  t+=c.ok?`<br>${c.barres} × 3 m = ${fmt(c.ml)} ml → <b>${fmt(r2(venteMl*c.ml))} € HT</b>`:`<br>${c.err}`;
   r.innerHTML=t;
 }
 function calcBastaing(){
