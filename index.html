@@ -2617,8 +2617,8 @@ function missionLignes(kind){
   const pans=items.filter(i=>i.type==='pan'), pors=items.filter(i=>i.type==='por'), accs=items.filter(i=>i.type==='acc');
   // Panneaux : Cloisons / Plafonds / Sol de congélation (pose au m²)
   { const posePx=valOr('pp',18), cats={};
-    pans.forEach(it=>{ const base=it.paroi==='Plafond'?'Plafonds':(it.paroi==='Sol négatif'?'Sol de congélation':'Cloisons'); const cat=estRepose(it)?(it.paroi==='Plafond'?'Repose de plafonds existants':'Repose de cloisons existantes'):base; cats[cat]=(cats[cat]||0)+(it.surf||0); });
-    ['Cloisons','Plafonds','Sol de congélation','Repose de cloisons existantes','Repose de plafonds existants'].forEach(cat=>add(cat,r2(cats[cat]||0),'m²',posePx)); }
+    pans.forEach(it=>{ const cat=it.paroi==='Plafond'?'Plafonds':(it.paroi==='Sol négatif'?'Sol de congélation':'Cloisons'); cats[cat]=(cats[cat]||0)+(it.surf||0); });
+    ['Cloisons','Plafonds','Sol de congélation'].forEach(cat=>add(cat,cats[cat]||0,'m²',posePx)); }
   // Portes : regroupées par type (même pose)
   { const g={}; pors.forEach(it=>{ const key=(it.subtype||porTypeName(it))+'|'+(it.pose||0); if(!g[key]) g[key]={desig:porTypeName(it),pose:it.pose||0,n:0}; g[key].n+=porQty(it); });
     Object.values(g).forEach(x=>add(x.desig,x.n,'u',x.pose)); }
@@ -3329,14 +3329,9 @@ function r2(n){return Math.round((Number(n)||0)*100)/100;}
 function qteFacturee(it){ if(it.type==='pan') return it.surf||it.surfExact||0; if(it.type==='acc') return it.accId==='te_reprise'?(it.ml||0):(it.qty||1); return 1; }
 function puFige(it){ return (it.puOverride!=null&&it.puOverride!==''&&!isNaN(parseFloat(it.puOverride))) ? parseFloat(it.puOverride) : null; }
 // Prix au m² d'un panneau, celui affiché sur le devis : figé, sinon (achat + pose + accessoires) × coef au centime (journée : p.pose=0, p.acc conservé).
-// ── Repose : panneaux EXISTANTS, déposés puis remis en place (règle Clément 02/12/2026) ──
-// Aucun achat : prix au m² = (pose + accessoires) × coef ; en budget journalier p.pose vaut 0, il ne reste que les accessoires.
-// Ces panneaux ne vont ni sur la commande panneaux ni dans le port fournisseur, mais comptent pour la pose et les accessoires.
-function estRepose(it){ return !!(it&&it.repose); }
-function panAchat(it){ if(estRepose(it)) return 0; return (it.achatOverride!=null&&!isNaN(it.achatOverride))?Number(it.achatOverride):getPx(it.ep,it.surface,it.mousse,it.paroi); }
-function panPU(it,p){ const pf=puFige(it); if(pf!=null) return pf; const a=panAchat(it); return r2((a+p.pose+p.acc)*p.coef); }
+function panPU(it,p){ const pf=puFige(it); if(pf!=null) return pf; const a=(it.achatOverride!=null&&!isNaN(it.achatOverride))?Number(it.achatOverride):getPx(it.ep,it.surface,it.mousse,it.paroi); return r2((a+p.pose+p.acc)*p.coef); }
 // Ligne du devis qui regroupe ce panneau (plafonds : même épaisseur et même isolant ; BRIO : même épaisseur, hauteur et prix) ; null = ligne à lui seul.
-function panGroupeCle(it,p){ if(it.paroi==='Plafond') return 'P|'+(it.repose?'R|':'')+(it.ep||'?')+'|'+(it.mousse||''); if(it.mousse==='BRIO') return 'B|'+(it.ep||'')+'|'+(it._h||'')+'|'+panPU(it,p).toFixed(2); return null; }
+function panGroupeCle(it,p){ if(it.paroi==='Plafond') return 'P|'+(it.ep||'?')+'|'+(it.mousse||''); if(it.mousse==='BRIO') return 'B|'+(it.ep||'')+'|'+(it._h||'')+'|'+panPU(it,p).toFixed(2); return null; }
 // Arrondi des lignes regroupées (correction du 30/11/2026, devis Calmes V3 : 83,15 × 24,04 = 1 998,93 affiché 1 998,91) :
 // montant de la ligne = prix au m² × surface totale, au centime ; l'écart avec la somme des panneaux arrondis un à un
 // est porté par le dernier panneau du groupe → le total du devis reste la somme des lignes affichées.
@@ -3386,8 +3381,8 @@ function calcMarge(p, remiseMontant){
   items.forEach(it=>{
     const v=cpv(it,p);
     if(it.type==='pan'){
-      const a=panAchat(it), s=it.surf||it.surfExact||0;
-      if(a>0||estRepose(it)){ vFerme+=v; cFerme+=(a+p.pose+p.acc)*s; } // journée : pose=0, accessoires toujours dans le coût ; repose : a=0, coût = pose + accessoires
+      const a=(it.achatOverride!=null&&!isNaN(it.achatOverride))?Number(it.achatOverride):getPx(it.ep,it.surface,it.mousse,it.paroi), s=it.surf||it.surfExact||0;
+      if(a>0){ vFerme+=v; cFerme+=(a+p.pose+p.acc)*s; } // journée : pose=0, accessoires toujours dans le coût
       else { vFlou+=v; flou.push('Panneau — '+it.label+' (prix/m² non renseigné)'); }
     } else if(it.type==='por'){
       if(it.achat>0){
@@ -4848,7 +4843,7 @@ function produitsSectionsHTML(p,pfx){
   const pans=items.filter(i=>i.type==='pan'),pors=items.filter(i=>i.type==='por'),accs=items.filter(i=>i.type==='acc');
   const dep=calcDepose(), trvHT=travauxHT();
   let h='';
-      if(pans.length){const stPan=pans.reduce((s,it)=>s+cpv(it,p),0);h+=`<div class="items-section"><div class="items-section-title sec-tog" onclick="togSec('${pfx}_pan')"><span>${secFold[pfx+'_pan']?'▾':'▸'} Panneaux (${pans.length})</span><span>${fmt(stPan)} €</span></div>`;if(secFold[pfx+'_pan'])h+=items.map((it,i)=>{if(it.type!=='pan')return'';const pvm2=it.surf>0?cpv(it,p)/it.surf:0;const warn=(it.dimsIncomplete&&!it.repose)?`<div style="margin-top:5px;display:inline-flex;align-items:center;gap:6px;background:#FDE7E9;color:#B4232A;border:1px solid #F1B0B4;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600">⚠ Hauteur / ML à compléter <a onclick="event.stopPropagation();completerPanneau(${i})" style="color:#B4232A;text-decoration:underline;cursor:pointer">compléter</a></div>`:'';return`<div class="item-row"><div class="item-left"><div class="item-name"><span class="tag tag-pan">${it.repose?'Repose':'Pan'}</span>${it.label}</div><div class="item-meta">${panMlTxt(it)?panMlTxt(it)+' | ':''}${it.meta}${pvm2>0?` · <span style="color:var(--blue);font-weight:600">${fmt(pvm2)} €/m²</span>`:''}</div>${warn}</div><div class="item-right">${puCtl(it,i,pvm2)}<div class="item-price">${fmt(cpv(it,p))} €</div><button class="item-del item-edit" title="Modifier ce panneau" onclick="editItem(${i})">✎</button><button class="item-del" onclick="delItem(${i})">×</button></div></div>`;}).join('');h+='</div>';}
+      if(pans.length){const stPan=pans.reduce((s,it)=>s+cpv(it,p),0);h+=`<div class="items-section"><div class="items-section-title sec-tog" onclick="togSec('${pfx}_pan')"><span>${secFold[pfx+'_pan']?'▾':'▸'} Panneaux (${pans.length})</span><span>${fmt(stPan)} €</span></div>`;if(secFold[pfx+'_pan'])h+=items.map((it,i)=>{if(it.type!=='pan')return'';const pvm2=it.surf>0?cpv(it,p)/it.surf:0;const warn=it.dimsIncomplete?`<div style="margin-top:5px;display:inline-flex;align-items:center;gap:6px;background:#FDE7E9;color:#B4232A;border:1px solid #F1B0B4;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:600">⚠ Hauteur / ML à compléter <a onclick="event.stopPropagation();completerPanneau(${i})" style="color:#B4232A;text-decoration:underline;cursor:pointer">compléter</a></div>`:'';return`<div class="item-row"><div class="item-left"><div class="item-name"><span class="tag tag-pan">Pan</span>${it.label}</div><div class="item-meta">${panMlTxt(it)?panMlTxt(it)+' | ':''}${it.meta}${pvm2>0?` · <span style="color:var(--blue);font-weight:600">${fmt(pvm2)} €/m²</span>`:''}</div>${warn}</div><div class="item-right">${puCtl(it,i,pvm2)}<div class="item-price">${fmt(cpv(it,p))} €</div><button class="item-del item-edit" title="Modifier ce panneau" onclick="editItem(${i})">✎</button><button class="item-del" onclick="delItem(${i})">×</button></div></div>`;}).join('');h+='</div>';}
       if(pors.length){const stPor=pors.reduce((s,it)=>s+cpv(it,p),0);h+=`<div class="items-section"><div class="items-section-title sec-tog" onclick="togSec('${pfx}_por')"><span>${secFold[pfx+'_por']?'▾':'▸'} Portes & Rideaux (${pors.length})</span><span>${fmt(stPor)} €</span></div>`;if(secFold[pfx+'_por'])h+=items.map((it,i)=>{
         if(it.type!=='por')return'';
         const hasR = it.rideauOn!==false && it.rauto;
@@ -4998,7 +4993,7 @@ function refreshAll(){
   // CMD PAN
   const cpan=G('cmd-pan-body');
   if(cpan){
-    const pan=items.filter(i=>i.type==='pan'&&!estRepose(i)); // la repose de panneaux existants ne se commande pas
+    const pan=items.filter(i=>i.type==='pan');
     if(pan.length){
       cpan.innerHTML=`<table class="cmd-table">
         <thead><tr><th>Réf.</th><th>Désignation</th><th>Lieu</th><th>Ép. (mm)</th><th>Hauteur (mm)</th><th>Nb panneaux</th></tr></thead>
@@ -5009,7 +5004,7 @@ function refreshAll(){
         }).join('')}</tbody>
       </table>`;
     } else {
-      cpan.innerHTML='<div class="empty-state">'+(items.some(i=>i.type==='pan')?'Aucun panneau à commander — ce devis ne contient que de la repose de panneaux existants':'Aucun panneau configuré')+'</div>';
+      cpan.innerHTML='<div class="empty-state">Aucun panneau configuré</div>';
     }
   }
 
@@ -5104,7 +5099,6 @@ function editItem(i){
     pS={paroi:it.paroi, mousse:it.mousse, ep:it.ep, surface:it.surface, piece:it.piece||''};
     if(it.paroi!=='Sol négatif' && it.mousse!=='BRIO'){ const [f1,f2]=splitFaces(it.surface); pS.face1=f1; pS.face2=f2; }
     if(it.achatOverride!=null) pS.achatOverride=it.achatOverride;
-    if(it.repose) pS.repose=true;
     if(it.dimsIncomplete){ pS._surfManual=it.surfExact||it.surf; }
     else if(it.paroi==='Sol négatif'){ pS._ml=it._ml; pS._lg=it._lg!=null?it._lg:(it._ml>0&&it.surfExact?Math.round(it.surfExact/it._ml*100)/100:''); }
     else if(it.paroi==='Plafond'){ pS._ml=it._ml; pS._lg=it._lg!=null?it._lg:(it.nbPan>0?Math.round(it.nbPan*1.15*100)/100:''); }
@@ -5358,18 +5352,6 @@ function panRender(){
       h+=panDims('sol');
       h+=panPiece();
     } else {
-      h+=cfgBlock('Fourniture',
-        [['neuf','Panneaux neufs','Fournis et posés'],['repose','Panneaux existants','Repose, sans fourniture']]
-          .map(([v,l,hint])=>cfgChoice('panPick','fourniture',v,l,hint,(pS.repose?'repose':'neuf')===v,false)).join(''));
-      if(pS.repose){ // repose : ni mousse ni faces ni prix d'achat — l'épaisseur sert aux accessoires, puis les dimensions (ou la surface seule)
-        const isPlafR=paroi==='Plafond';
-        h+=cfgBlock('Épaisseur des panneaux existants',(isPlafR?EP_PL:EP_CL).map(e=>cfgChoice('panPick','ep',e.v,e.l,'',pS.ep===e.v,false)).join(''));
-        if(pS.ep){
-          h+=cfgPill(`Repose ${paroi.toLowerCase()} — panneaux existants ${pS.ep} mm, sans fourniture`);
-          h+=panDims(isPlafR?'plafond':'cloison');
-          if(isPlafR) h+=panPiece();
-        }
-      } else {
       h+=cfgBlock('Type de mousse',
         [['PIR','PIR','Polyisocyanurate',true],['LR','LR','Laine de roche',false],['BRIO','BRIO','Paroi BRIO',false]]
           .map(([v,l,hint,def])=>cfgChoice('panPick','mousse',v,l,hint,pS.mousse===v,def&&!pS.mousse)).join(''));
@@ -5397,7 +5379,6 @@ function panRender(){
           } else { delete pS.surface; }
         }
       }
-      } // fin « panneaux neufs »
     }
     h+=panAchatBlock();
     h+=`<div class="cfg-block" id="pan-summary"></div>`;
@@ -5431,7 +5412,6 @@ function panPiece(){
 }
 // Prix d'achat panneau modifiable POUR CE DEVIS (override du tarif catalogue) — utile après une demande de prix fournisseur (le prix varie selon la quantité).
 function panAchatBlock(){
-  if(pS.repose) return ''; // panneaux existants : pas d'achat
   if(!pS.ep||!pS.surface||!pS.mousse) return '';
   if(pS.mousse!=='PIR') return ''; // prix d'achat négocié par devis : panneaux PIR uniquement (pour l'instant)
   const ref=getPx(pS.ep,pS.surface,pS.mousse,pS.paroi);
@@ -5489,13 +5469,11 @@ function panCalc(){
     valid=!!pS.ep&&!!pS.surface&&surf>0;
   }
   const p=P();
-  const rp=!!pS.repose&&!isSol&&!isBrio; // panneaux existants : aucun achat
-  if(rp&&dimsIncomplete) dimLabel=`Surface saisie : ${fmt(surf)} m²`; // rien à commander : pas de « à compléter »
-  const refA=rp?0:getPx(pS.ep,pS.surface,pS.mousse,pS.paroi);
-  const ov=rp?null:pS.achatOverride;
+  const refA=getPx(pS.ep,pS.surface,pS.mousse,pS.paroi);
+  const ov=pS.achatOverride;
   const a=(ov!=null&&String(ov).trim()!==''&&!isNaN(parseFloat(ov)))?parseFloat(ov):refA;
   const m2=(a+p.pose+p.acc)*p.coef; const tot=m2*surf;
-  return {valid,paroi,isSol,isPlaf,isBrio,ml:mlOut,lg,h:hUsed,nb,surf,surfExact,surfSaisie,dimLabel,dimsIncomplete,a,refA,aOver:(a!==refA),coef:p.coef,pose:p.pose,acc:p.acc,tot,repose:rp,journee:p.mode==='journee'};
+  return {valid,paroi,isSol,isPlaf,isBrio,ml:mlOut,lg,h:hUsed,nb,surf,surfExact,surfSaisie,dimLabel,dimsIncomplete,a,refA,aOver:(a!==refA),coef:p.coef,pose:p.pose,acc:p.acc,tot};
 }
 function panDim(){
   const ml=G('pan-ml'),h=G('pan-h'),lg=G('pan-lg');
@@ -5518,17 +5496,14 @@ function panPrice(){
   if(hint){ if(c.surf>0){hint.style.display='block';hint.textContent=`${c.dimLabel} → ${fmt(c.surf)} m²`;} else hint.style.display='none'; }
   const ph=G('pan-portee-hint'); // plafond : portée (hauteur panneau) au-delà ou près de la limite Arcelor pour l'épaisseur choisie
   if(ph){
-    const al=(pS.paroi==='Plafond'&&!pS.repose)?plPorteeAlerte(pS.mousse,pS.ep,pS._ml):null; // repose : le plafond existe déjà
+    const al=pS.paroi==='Plafond'?plPorteeAlerte(pS.mousse,pS.ep,pS._ml):null;
     if(al){ ph.style.display='block'; ph.style.background=al.niv==='ko'?'var(--red-light)':'var(--orange-light)'; ph.style.color=al.niv==='ko'?'var(--red)':'var(--orange)'; ph.textContent='⚠ '+al.txt; }
     else ph.style.display='none';
   }
   const sum=G('pan-summary'); if(!sum)return;
-  const formule=c.repose
-    ? (c.journee?`(${c.acc} acc) × ${c.coef} — sans fourniture, pose dans le budget journalier`:`(${c.pose} pose + ${c.acc} acc) × ${c.coef} — sans fourniture`)
-    : `(${fmt(c.a)} + ${c.pose} pose + ${c.acc} acc) × ${c.coef}`;
-  let s=cfgSummaryBox(c.valid,`<div class="price-box"><div class="price-formula">${formule}</div><div class="price-final">${fmt(c.tot)} € HT — ${fmt(c.surf)} m²</div></div>`);
+  let s=cfgSummaryBox(c.valid,`<div class="price-box"><div class="price-formula">(${fmt(c.a)} + ${c.pose} pose + ${c.acc} acc) × ${c.coef}</div><div class="price-final">${fmt(c.tot)} € HT — ${fmt(c.surf)} m²</div></div>`);
   const editingPan=editIdx!=null&&editType==='pan';
-  s+=`<div class="action-row"><button class="btn-validate"${c.valid?'':' disabled style="opacity:.45;cursor:not-allowed"'} onclick="panAdd()">${editingPan?'Enregistrer les modifications':(c.repose?'Ajouter la repose':'Ajouter le panneau')}</button><button class="btn-cancel" onclick="panReset()">${editingPan?'Annuler':'Réinitialiser'}</button></div>`;
+  s+=`<div class="action-row"><button class="btn-validate"${c.valid?'':' disabled style="opacity:.45;cursor:not-allowed"'} onclick="panAdd()">${editingPan?'Enregistrer les modifications':'Ajouter le panneau'}</button><button class="btn-cancel" onclick="panReset()">${editingPan?'Annuler':'Réinitialiser'}</button></div>`;
   sum.innerHTML=s;
 }
 function panPick(k,v){
@@ -5538,15 +5513,6 @@ function panPick(k,v){
       if(v==='Sol négatif'){ pS.ep='100'; pS.surface='Phénolique résine'; pS.mousse='PIR'; }
       else if(v==='Cloison'){ pS.mousse='PIR'; pS.ep='60'; pS.face1='Lisse'; pS.face2='Lisse'; pS.surface='Lisse/Lisse'; }
       else if(v==='Plafond'){ pS.mousse='PIR'; pS.ep='80'; pS.face1='Lisse'; pS.face2='Nervuré'; pS.surface='Lisse/Nervuré'; }
-    }
-  } else if(k==='fourniture'){
-    const rp=(v==='repose');
-    if(!!pS.repose!==rp){
-      if(rp){ // panneaux existants : mousse et faces ne comptent pas, on garde des valeurs neutres pour le reste de l'app
-        pS.repose=true; delete pS.achatOverride;
-        if(pS.mousse!=='PIR'){ pS.mousse='PIR'; delete pS.ep; }
-        pS.face1='Lisse'; pS.face2=(pS.paroi==='Plafond'?'Nervuré':'Lisse'); pS.surface=pS.face1+'/'+pS.face2;
-      } else { delete pS.repose; }
     }
   } else if(k==='mousse'){
     if(pS.mousse!==v){ pS.mousse=v; delete pS.ep; delete pS.surface; }
@@ -5561,14 +5527,11 @@ function panAdd(){
   if(!c.valid){alert('Configuration panneau incomplète.');return;}
   const isBrio=pS.mousse==='BRIO';
   const piece=(pS.paroi==='Cloison'||isBrio)?'':((G('pan-piece')&&G('pan-piece').value||'').trim());
-  const rp=!!c.repose;
-  const ref=(rp?'R':'')+genRefPan(pS.paroi,pS.ep,pS.mousse); // RCL-80 / RPL-80 : repose
+  const ref=genRefPan(pS.paroi,pS.ep,pS.mousse);
   const hLabel=c.h?` — h. ${c.h}m`:'';
-  const label=isBrio?`BRIO ${pS.ep}mm — ${c.h}m`:(rp?`Repose ${pS.paroi.toLowerCase()} ${pS.ep}mm${hLabel}`:`${pS.paroi} ${pS.ep}mm — ${pS.mousse}${hLabel}`);
-  const meta=rp?(`Panneaux existants | `+(c.dimsIncomplete?'':`${c.nb} pan. | `)+`${fmt(c.surf)} m²${piece?' | '+piece:''}`)
-    :(c.dimsIncomplete?`${fmt(c.surf)} m² · dimensions à compléter${piece?' | '+piece:''}`:`${c.nb} pan. | ${fmt(c.surf)} m²${piece?' | '+piece:''}`);
+  const label=isBrio?`BRIO ${pS.ep}mm — ${c.h}m`:`${pS.paroi} ${pS.ep}mm — ${pS.mousse}${hLabel}`;
+  const meta=c.dimsIncomplete?`${fmt(c.surf)} m² · dimensions à compléter${piece?' | '+piece:''}`:`${c.nb} pan. | ${fmt(c.surf)} m²${piece?' | '+piece:''}`;
   const it={type:'pan',ref,label,meta,ep:pS.ep,surface:pS.surface,paroi:pS.paroi,surf:c.surf,surfExact:c.surfExact,nbPan:c.nb,piece:piece,_h:c.h,mousse:pS.mousse,_ml:c.ml,_lg:c.lg,dimsIncomplete:c.dimsIncomplete};
-  if(rp) it.repose=true; // panneaux existants : ni achat, ni commande, ni port fournisseur
   if(c.aOver) it.achatOverride=c.a; // prix d'achat négocié pour CE devis (override du tarif catalogue)
   if(c.surfSaisie) it.surfSaisie=c.surfSaisie; // BRIO saisi par la surface seule
   const wasEdit=(editIdx!=null&&editType==='pan'&&items[editIdx]), idxEdit=editIdx;
@@ -5930,9 +5893,8 @@ function panneauxDevisLignes(pans, p){
   const brioIdx={}; // clé BRIO → position de sa ligne dans out (la ligne garde la place de la 1re occurrence)
   autres.forEach(it=>{
     const isBrio=it.mousse==='BRIO', v=cpv(it,p), pu=isBrio?panPU(it,p):(it.surf>0?v/it.surf:v);
-    const rep=estRepose(it);
-    const desig=isBrio?`BRIO ${it.ep}mm`:(rep?`Repose ${String(it.paroi).toLowerCase()} ${it.ep}mm`:`${it.paroi} ${it.ep}mm — ${it.mousse}`);
-    const sub=isBrio?`h. ${it._h}m`:[(rep?'Panneaux existants':(normSurf(it.surface)||'Phénolique')), it._h?`h. ${it._h}m`:''].filter(Boolean).join(' — ');
+    const desig=isBrio?`BRIO ${it.ep}mm`:`${it.paroi} ${it.ep}mm — ${it.mousse}`;
+    const sub=isBrio?`h. ${it._h}m`:[(normSurf(it.surface)||'Phénolique'), it._h?`h. ${it._h}m`:''].filter(Boolean).join(' — ');
     if(isBrio){ // même épaisseur, même hauteur, même prix au m² → une seule ligne (un prix figé différent reste à part)
       const k=[it.ep||'', it._h||'', pu.toFixed(2)].join('|');
       if(brioIdx[k]!=null){ const L=out[brioIdx[k]]; L.surf=r2(L.surf+(it.surf||0)); L.montant=r2(L.montant+v); return; }
@@ -5942,16 +5904,16 @@ function panneauxDevisLignes(pans, p){
   });
   // Plafonds : une ligne par épaisseur ET par isolant (un plafond laine de roche ne se fond pas dans les PIR de même épaisseur).
   const gmap={}, ordM=m=>{ const i=['PIR','LR'].indexOf(m); return i<0?9:i; };
-  plafs.forEach(it=>{ const k=(it.ep||'?')+'|'+(it.mousse||'')+'|'+(it.repose?'R':''); (gmap[k]=gmap[k]||[]).push(it); }); // la repose a sa propre ligne
-  Object.keys(gmap).sort((a,b)=>{ const [ea,ma]=a.split('|'), [eb,mb]=b.split('|'); return (parseInt(ea)-parseInt(eb)) || (ordM(ma)-ordM(mb)) || ma.localeCompare(mb) || a.localeCompare(b); }).forEach(k=>{
-    const g=gmap[k], [ep,mousse,rp]=k.split('|');
+  plafs.forEach(it=>{ const k=(it.ep||'?')+'|'+(it.mousse||''); (gmap[k]=gmap[k]||[]).push(it); });
+  Object.keys(gmap).sort((a,b)=>{ const [ea,ma]=a.split('|'), [eb,mb]=b.split('|'); return (parseInt(ea)-parseInt(eb)) || (ordM(ma)-ordM(mb)) || ma.localeCompare(mb); }).forEach(k=>{
+    const g=gmap[k], [ep,mousse]=k.split('|');
     const surf=r2(g.reduce((s,i)=>s+(i.surf||0),0));
     const montant=r2(g.reduce((s,i)=>s+cpv(i,p),0));
     const pu0=panPU(g[0],p), puUnique=g.every(i=>panPU(i,p)===pu0);
     const pu=puUnique?pu0:(surf>0?montant/surf:montant); // prix unique → montant = pu × surface au centime (cf. panAjustArrondi)
     const surfaces=[...new Set(g.map(i=>normSurf(i.surface)).filter(Boolean))];
     const refs=[...new Set(g.map(i=>i.ref).filter(Boolean))];
-    out.push({ref:refs.length===1?refs[0]:'', desig:rp?`Repose plafond ${ep}mm`:(`Plafond ${ep}mm`+(mousse?` — ${mousse}`:'')), sub:rp?'Panneaux existants':(surfaces.length===1?surfaces[0]:''), pu, surf, montant});
+    out.push({ref:refs.length===1?refs[0]:'', desig:`Plafond ${ep}mm`+(mousse?` — ${mousse}`:''), sub:surfaces.length===1?surfaces[0]:'', pu, surf, montant});
   });
   return out;
 }
@@ -6067,15 +6029,14 @@ function calcManutention(p){
 function calcTransport(p, items){
   items = items || [];
   const n=(id,def)=>{ const v=parseFloat(G(id)?.value); return isNaN(v)?def:v; };
-  const pans=items.filter(i=>i.type==='pan'); const hasAcc=pans.length>0;       // toutes les surfaces posées, repose comprise : accessoires
-  const neufs=pans.filter(i=>!estRepose(i)); const hasPan=neufs.length>0;      // panneaux ACHETÉS : port du fournisseur
+  const pans=items.filter(i=>i.type==='pan'); const hasPan=pans.length>0;
   // 1) Panneaux : port saisi sur le devis (prioritaire) ou forfait par livraison selon le fournisseur (Arcelor 380 € par défaut)
   const fou=(G('tr-pan-fou')?.value)||'arcelor'; const livr=Math.max(1, parseInt(G('tr-pan-livr')?.value)||1);
   const FOU_LAB={arcelor:'Arcelor', huurre:'Huurre / Esquiss', celtek:'Celtek'};
   const forfaitFou=({arcelor:n('tr-pan-arcelor',380), huurre:n('tr-pan-huurre',0), celtek:n('tr-pan-celtek',300)})[fou]||0;
   const ovPanRaw=G('tr-pan-montant')?.value; const ovPan=(ovPanRaw!==''&&ovPanRaw!=null&&!isNaN(parseFloat(ovPanRaw)))?parseFloat(ovPanRaw):null; // port réel saisi sur le devis
   // Achat panneaux HT (base fournisseur × m²) : Arcelor livre franco au-delà d'un seuil (AR du 18/09/2026 : 380 € à 1 393 et 6 455 € d'achat, franco à 11 311 €)
-  const achatPan=neufs.reduce((t,i)=>t+panAchat(i)*(i.surf||i.surfExact||0),0);
+  const achatPan=pans.reduce((t,i)=>{ const a=(i.achatOverride!=null&&!isNaN(i.achatOverride))?Number(i.achatOverride):getPx(i.ep,i.surface,i.mousse,i.paroi); return t+a*(i.surf||i.surfExact||0); },0);
   const seuilFranco=fou==='arcelor'?n('tr-pan-arcelor-franco',10000):0; const francoAuto=hasPan&&seuilFranco>0&&achatPan>=seuilFranco;
   const trPan = hasPan ? (ovPan!=null ? r2(ovPan) : (francoAuto ? 0 : r2(forfaitFou*livr))) : 0;
   // 2) Portes : taux sur l'achat, borné min / max
@@ -6096,8 +6057,8 @@ function calcTransport(p, items){
   const achSil=r2(surfAcc*n('tr-sil-m2',0.9)), seuilSil=n('tr-sil-franco',1000), francoSil=seuilSil>0&&achSil>=seuilSil;
   const achPdn=r2(surfAcc*n('tr-pdn-m2',3)),   seuilPdn=n('tr-pdn-franco',5000), francoPdn=seuilPdn>0&&achPdn>=seuilPdn;
   const pdnBrut=achPdn*n('tr-pdn-taux',20)/100, pdnMax=n('tr-pdn-max',312), pdnPalette=pdnMax>0&&pdnBrut>=pdnMax;
-  const trConso = (hasAcc&&!francoSil) ? r2(achSil*n('tr-sil-taux',15)/100) : 0;
-  const trPdn   = (hasAcc&&!francoPdn) ? r2(pdnPalette?pdnMax:pdnBrut) : 0;
+  const trConso = (hasPan&&!francoSil) ? r2(achSil*n('tr-sil-taux',15)/100) : 0;
+  const trPdn   = (hasPan&&!francoPdn) ? r2(pdnPalette?pdnMax:pdnBrut) : 0;
   const trBrut = r2(trPan+trPor+trSol+trTe+trConso+trPdn);
   const trCoef = n('tr-coef',1.2);
   const computed = r2(trBrut*trCoef); // coût réel × coefficient transport (1,2 par défaut)
@@ -6107,8 +6068,8 @@ function calcTransport(p, items){
   if(achatPor>0) details.push({lab:'Portes — '+n('tr-por-taux',15)+' % de '+fmt(achatPor)+' €', v:trPor});
   if(solM2>0) details.push({lab:'Sol phénolique — '+fmt(solM2)+' m²', v:trSol});
   if(teMl>0) details.push({lab:'Tés de reprise — '+fmt(teMl)+' ml', v:trTe});
-  if(hasAcc&&achSil>0&&(trConso>0||francoSil)) details.push({lab:'Sil3tec — achat ≈ '+grp(Math.round(achSil))+' €', v:trConso, franco:francoSil});
-  if(hasAcc&&achPdn>0&&(trPdn>0||francoPdn)) details.push({lab:'Plast. des Neiges — achat ≈ '+grp(Math.round(achPdn))+' €'+(pdnPalette&&!francoPdn?' (palette)':''), v:trPdn, franco:francoPdn});
+  if(hasPan&&achSil>0&&(trConso>0||francoSil)) details.push({lab:'Sil3tec — achat ≈ '+grp(Math.round(achSil))+' €', v:trConso, franco:francoSil});
+  if(hasPan&&achPdn>0&&(trPdn>0||francoPdn)) details.push({lab:'Plast. des Neiges — achat ≈ '+grp(Math.round(achPdn))+' €'+(pdnPalette&&!francoPdn?' (palette)':''), v:trPdn, franco:francoPdn});
   const el=G('tr-detail'); if(el) el.innerHTML=details.length?(details.map(d=>`<div style="display:flex;justify-content:space-between;gap:8px"><span>${d.lab}</span><span style="white-space:nowrap;font-family:'DM Mono',monospace">${d.franco?'franco':fmt(d.v)+' €'}</span></div>`).join('')+`<div style="display:flex;justify-content:space-between;gap:8px;border-top:1px dashed var(--border2);margin-top:2px;padding-top:2px;color:var(--text3)"><span>Coût réel ${fmt(trBrut)} € × ${String(trCoef).replace('.',',')}</span><span style="white-space:nowrap;font-family:'DM Mono',monospace">${fmt(computed)} €</span></div>`):'<div style="color:var(--text3);font-style:italic">Aucun poste de transport.</div>';
   return { trPan, trPor, trAcc:r2(trSol+trTe+trConso+trPdn), trSol, trTe, trConso, trPdn, trBrut, trCoef, computed, trNet, trManual, details, fou, livr };
 }
@@ -6120,7 +6081,7 @@ function trAuto(){ trManual=false; refreshAll(); }
 
 function genPDF(){
   if(!items.length && !travaux.length){alert('Devis vide — ajoutez au moins un produit ou une ligne de travaux spécifiques.');return;}
-  if(items.some(i=>i.type==='pan'&&!i.repose) && !prixPanneauxCharges()){ alert("⚠️ Prix des panneaux non chargés — ils s'affichent au tarif plancher (37,50 €).\n\nRecharge la page (Ctrl+F5) avant de générer le PDF, sinon le devis serait sous-facturé."); return; }
+  if(items.some(i=>i.type==='pan') && !prixPanneauxCharges()){ alert("⚠️ Prix des panneaux non chargés — ils s'affichent au tarif plancher (37,50 €).\n\nRecharge la page (Ctrl+F5) avant de générer le PDF, sinon le devis serait sous-facturé."); return; }
   try{ sauvegarderDevis({silent:true}); }catch(e){} // générer un PDF = enregistrer le devis en base
   const {jsPDF} = window.jspdf;
   const doc = new jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
@@ -6961,7 +6922,7 @@ async function versionDevisDepuisListe(id){
 // Sauvegarder devis courant
 async function sauvegarderDevis(opts){
   opts=opts||{};
-  if(items.some(i=>i.type==='pan'&&!i.repose) && !prixPanneauxCharges()){ if(!opts.silent) alert("⚠️ Prix des panneaux non chargés — recharge la page (Ctrl+F5) avant d'enregistrer, sinon le devis serait sauvegardé au tarif plancher."); return; }
+  if(items.some(i=>i.type==='pan') && !prixPanneauxCharges()){ if(!opts.silent) alert("⚠️ Prix des panneaux non chargés — recharge la page (Ctrl+F5) avant d'enregistrer, sinon le devis serait sauvegardé au tarif plancher."); return; }
   const p = P();
   const tr = calcTransport(p, items);
   const evac = calcEvacuation(p);
@@ -7665,7 +7626,7 @@ function genCmdPDF(type, ov){ if(type==='por'&&porBloque('la commande des portes
   y+=7;
 
   // Lignes produits — soit fournies (ov.rows = tableaux de cellules déjà prêts), soit calculées
-  const filtered = ov.rows ? ov.rows : (type==='pan'?groupPanneaux(items.filter(i=>i.type==='pan'&&!estRepose(i)))
+  const filtered = ov.rows ? ov.rows : (type==='pan'?groupPanneaux(items.filter(i=>i.type==='pan'))
     :type==='por'?items.filter(i=>i.type==='por').flatMap(porCmdRows) // porte + rideau à lanières attaché
     :items.filter(i=>i.type==='acc'));
 
@@ -7872,7 +7833,7 @@ function genRecapPDF(){ if(porBloque('le récap poseur')) return;
   const pans=items.filter(i=>i.type==='pan');
   const panRows=pans.map(it=>{
     const isBrio=it.mousse==='BRIO';
-    const desig=isBrio?`BRIO ${it.ep}mm`:(estRepose(it)?`Repose ${String(it.paroi).toLowerCase()} ${it.ep}mm — panneaux existants`:`${it.paroi} ${it.ep}mm — ${it.mousse}${it.surface?' — '+normSurf(it.surface):''}`);
+    const desig=isBrio?`BRIO ${it.ep}mm`:`${it.paroi} ${it.ep}mm — ${it.mousse}${it.surface?' — '+normSurf(it.surface):''}`;
     const haut=it._h?String(Math.round(parseFloat(it._h)*1000)):'—';
     return [it.piece||'—', desig, haut, it.nbPan||'—'];
   });
