@@ -2209,8 +2209,7 @@ function togglePwd(){
             <div class="prm-row"><span>Cloisons / plafond</span><input id="depose-pan" type="number" value="21" step="1" oninput="refreshAll()"><span class="u">€/m²</span></div>
             <div class="prm-row"><span>Porte coulissante</span><input id="depose-por-coul" type="number" value="150" step="5" oninput="refreshAll()"><span class="u">€/u</span></div>
             <div class="prm-row"><span>Porte pivotante</span><input id="depose-por-piv" type="number" value="100" step="5" oninput="refreshAll()"><span class="u">€/u</span></div>
-            <div class="prm-row"><span>En journée simple, part du tarif conservée</span><input id="depose-journee-pct" type="number" value="50" step="5" min="0" max="100" oninput="refreshAll()"><span class="u">%</span></div>
-                <div class="prm-note">En journée simple, la main d'œuvre de dépose est dans le forfait : seule cette part du tarif reste facturée, pour le matériel. Exemple : 22 €/m² devient 11 €/m².</div>
+                <div class="prm-note">En journée simple, la dépose est comprise dans le forfait main d'œuvre : les lignes restent sur le devis, sans montant.</div>
               </div>
               <div class="prm-block">
                 <div class="prm-block-title">Supplément distance <span class="prm-tag">interne, jamais sur le devis</span></div>
@@ -2953,13 +2952,13 @@ function onDeposeInput(fam,id,field,val){
 }
 // Met à jour m² / € des lignes, sous-totaux et total SANS re-render (garde le focus pendant la saisie)
 function deposeRateTxt(dep){
-  if(dep.journee) return `tarif ${fmt(dep.rPan)} €/m² (${deposeJourneeTxt(dep)} ; plein tarif ${fmt(dep.rPanPlein)})`;
+  if(dep.journee) return `${DEPOSE_JOURNEE_TXT} (hors journée : ${fmt(dep.rPanPlein)} €/m²)`;
   return dep.kmSup>0 ? `tarif ${fmt(dep.rPan)} €/m² (${fmt(dep.rPanBase)} + ${fmt(dep.kmSup)} distance)` : `tarif ${fmt(dep.rPan)} €/m²`; }
 function deposeKmInfoTxt(dep){
   if(!(dep.km>0)) return `Sans distance : tarif de base ${fmt(dep.rPanBase)} €/m²`;
   return `${DEPOSE.lieuTrouve?esc(DEPOSE.lieuTrouve)+' · ':''}${fmt(dep.km)} km → +${fmt(dep.kmSup)} €/m² → ${fmt(dep.rPanPlein)} €/m²`;
 }
-function depSubTxt(m2,rPan){ return m2>0 ? fmt(r2(m2))+' m² · '+fmt(r2(rPan*m2))+' €' : '—'; }
+function depSubTxt(m2,rPan,compris){ return m2>0 ? fmt(r2(m2))+' m² · '+(compris?'compris':fmt(r2(rPan*m2))+' €') : '—'; }
 function syncDeposeTotals(){
   const dep0=calcDepose(); const rPan=dep0.rPan;
   const ki=G('dep-km-info'); if(ki){ ki.innerHTML=deposeKmInfoTxt(dep0); ki.classList.toggle('on', dep0.km>0); }
@@ -2968,11 +2967,11 @@ function syncDeposeTotals(){
     let m2=0;
     (DEPOSE[fam]||[]).forEach(l=>{ const sf=depLineM2(l); m2+=sf;
       const c=G('dep-c-'+l.id); if(c){ if(depDims(l)){ c.value=String(sf); c.classList.add('is-calc'); } else c.classList.remove('is-calc'); }
-      const b=G('dep-eur-'+l.id); if(b) b.textContent=fmt(r2(rPan*sf))+' €'; });
-    const sub=G('dep-sub-'+fam); if(sub) sub.textContent=depSubTxt(m2,rPan);
+      const b=G('dep-eur-'+l.id); if(b) b.textContent=depEurTxt(dep0,r2(rPan*sf)); });
+    const sub=G('dep-sub-'+fam); if(sub) sub.textContent=depSubTxt(m2,rPan,dep0.journee);
     const rc=G('dep-rec-'+fam); if(rc) rc.textContent=fmt(r2(m2))+' m²';
   });
-  const tot=G('dep-total'); if(tot) tot.textContent=fmt(dep0.total)+' €';
+  const tot=G('dep-total'); if(tot) tot.textContent=depEurTxt(dep0,dep0.total);
 }
 const DEPOSE_COUL=['PCIP','PCIN','PCS']; // portes coulissantes ; le reste (hors CHASSIS/RIDEAU) = pivotant
 function deposeAuto(){
@@ -3007,21 +3006,21 @@ function calcDepose(){
   const rPanBase=parseFloat(G('depose-pan')?.value)||0, rCoulPlein=parseFloat(G('depose-por-coul')?.value)||0, rPivPlein=parseFloat(G('depose-por-piv')?.value)||0;
   const km=parseFloat(DEPOSE.km)||0, kmSup=deposeKmSup(km);
   const rPanPlein=rPanBase>0 ? r2(rPanBase+kmSup) : 0; // supplément distance fondu dans le tarif (jamais détaillé sur le devis)
-  // Journée simple : la main d'œuvre de dépose est dans le forfait, il ne reste que la part matériel du tarif (règle Clément 02/12/2026)
-  const journee=P().mode==='journee', part=journee?deposePartJournee():1;
-  const rPan=r2(rPanPlein*part), rCoul=r2(rCoulPlein*part), rPiv=r2(rPivPlein*part);
+  // Journée simple : la dépose est de la main d'œuvre → entièrement comprise dans le forfait (règle Clément 02/12/2026).
+  // Les lignes restent sur le devis, à 0, marquées « compris ».
+  const journee=P().mode==='journee';
+  const rPan=journee?0:rPanPlein, rCoul=journee?0:rCoulPlein, rPiv=journee?0:rPivPlein;
   // pu = prix de vente client ; puCost = coût poseur (budget) ; montant/costMontant = totaux ligne
-  const mk=(label,qty,unit,pu)=>({label,qty,unit,pu,montant:r2(pu*qty),puCost:r2(pu/coef),costMontant:r2((pu/coef)*qty)});
+  const mk=(label,qty,unit,pu)=>({label,qty,unit,pu,montant:r2(pu*qty),puCost:r2(pu/coef),costMontant:r2((pu/coef)*qty),compris:journee});
   const lines=[];
-  if(q.cloisonM2>0&&rPan>0) lines.push(mk('Dépose cloisons',q.cloisonM2,'m²',rPan));
-  if(q.plafondM2>0&&rPan>0) lines.push(mk('Dépose plafond',q.plafondM2,'m²',rPan));
-  if(q.porCoul>0&&rCoul>0) lines.push(mk('Dépose porte coulissante',q.porCoul,'u',rCoul));
-  if(q.porPiv>0&&rPiv>0) lines.push(mk('Dépose porte pivotante',q.porPiv,'u',rPiv));
-  return {on:lines.length>0, coef, total:r2(lines.reduce((s,l)=>s+l.montant,0)), costTotal:r2(lines.reduce((s,l)=>s+l.costMontant,0)), lines, q, rPan, rPanPlein, rPanBase, rCoul, rPiv, km, kmSup, journee, part};
+  if(q.cloisonM2>0&&rPanPlein>0) lines.push(mk('Dépose cloisons',q.cloisonM2,'m²',rPan));
+  if(q.plafondM2>0&&rPanPlein>0) lines.push(mk('Dépose plafond',q.plafondM2,'m²',rPan));
+  if(q.porCoul>0&&rCoulPlein>0) lines.push(mk('Dépose porte coulissante',q.porCoul,'u',rCoul));
+  if(q.porPiv>0&&rPivPlein>0) lines.push(mk('Dépose porte pivotante',q.porPiv,'u',rPiv));
+  return {on:lines.length>0, coef, total:r2(lines.reduce((s,l)=>s+l.montant,0)), costTotal:r2(lines.reduce((s,l)=>s+l.costMontant,0)), lines, q, rPan, rPanPlein, rPanBase, rCoul, rPiv, rCoulPlein, rPivPlein, km, kmSup, journee};
 }
-// Part du tarif de dépose conservée en journée simple (Paramètres › Dépose, 50 % par défaut ; 0 respecté)
-function deposePartJournee(){ const v=valOr('depose-journee-pct',50); return Math.min(100,Math.max(0,v))/100; }
-function deposeJourneeTxt(dep){ return `journée simple : ${journeeJoursTxt(Math.round(dep.part*100))} % du tarif, la main d'œuvre est dans le forfait`; }
+const DEPOSE_JOURNEE_TXT="journée simple : compris dans le forfait main d'œuvre";
+function depEurTxt(dep,v){ return dep.journee ? 'Compris' : fmt(v)+' €'; }
 function deposeSet(k,v){ DEPOSE[k]=(v===''?0:(parseFloat(v)||0)); refreshAll(); }
 function deposePrefill(){
   const a=deposeAuto(); const d=deposeEmpty();
@@ -3074,14 +3073,14 @@ function renderDeposeCfg(){
   const famille=(n,key,titre,single,addLab,dA,dB,legend)=>{
     const lines=DEPOSE[key]||[]; let m2=0;
     let rows=lines.map((l,i)=>{ const sf=depLineM2(l); m2+=sf; const calc=depDims(l);
-      return `<tr><td class="c-n">${i+1}</td><td>${inp(l.id,key,dA.f,l[dA.f],'a')}</td><td class="c-op">×</td><td>${inp(l.id,key,dB.f,l[dB.f],'b')}</td><td class="c-op">=</td><td>${inp(l.id,key,'m2',calc?sf:l.m2,'c','dep-m2'+(calc?' is-calc':''))}</td><td class="c-eur" id="dep-eur-${l.id}">${fmt(r2(rPan*sf))} €</td><td class="c-del"><button class="item-del" title="Supprimer cette ligne" onclick="deposeDelLine('${key}','${l.id}')">×</button></td></tr>`; }).join('');
+      return `<tr><td class="c-n">${i+1}</td><td>${inp(l.id,key,dA.f,l[dA.f],'a')}</td><td class="c-op">×</td><td>${inp(l.id,key,dB.f,l[dB.f],'b')}</td><td class="c-op">=</td><td>${inp(l.id,key,'m2',calc?sf:l.m2,'c','dep-m2'+(calc?' is-calc':''))}</td><td class="c-eur" id="dep-eur-${l.id}">${depEurTxt(dep,r2(rPan*sf))}</td><td class="c-del"><button class="item-del" title="Supprimer cette ligne" onclick="deposeDelLine('${key}','${l.id}')">×</button></td></tr>`; }).join('');
     if(!lines.length) rows=`<tr class="dep-empty"><td colspan="8">Aucun${single==='cloison'?'e':''} ${single} pour l'instant.</td></tr>`;
     const body=`<table class="dep-table"><thead><tr><th class="c-n">#</th><th>${dA.lab} <em>${dA.u}</em></th><th class="c-op"></th><th>${dB.lab} <em>${dB.u}</em></th><th class="c-op"></th><th>Surface <em>m²</em></th><th class="c-eur">Montant</th><th class="c-del"></th></tr></thead><tbody>${rows}</tbody></table>`
       +`<button class="dep-add" onclick="deposeAddLine('${key}')">+ ${addLab}</button>`+(legend?`<div class="dep-legend">${legend}</div>`:'');
-    return step(n,titre,`<div class="dep-step-hint" id="dep-rate-${key}">${deposeRateTxt(dep)}</div>`,`<span class="dep-step-total" id="dep-sub-${key}">${depSubTxt(m2,rPan)}</span>`,body);
+    return step(n,titre,`<div class="dep-step-hint" id="dep-rate-${key}">${deposeRateTxt(dep)}</div>`,`<span class="dep-step-total" id="dep-sub-${key}">${depSubTxt(m2,rPan,dep.journee)}</span>`,body);
   };
   let h=`<div class="dep-wrap">
-    <div class="dep-head"><div><div class="dep-title">Dépose de l'existant</div><div class="dep-sub-title">Une ligne par élément à déposer. La distance du chantier ajuste le tarif au m² sans apparaître sur le devis.</div></div>
+    <div class="dep-head"><div><div class="dep-title">Dépose de l'existant</div><div class="dep-sub-title">Une ligne par élément à déposer. La distance du chantier ajuste le tarif au m² sans apparaître sur le devis.${dep.journee?` <b style="color:var(--orange)">Journée simple : la dépose est comprise dans le forfait main d'œuvre. Les lignes restent sur le devis, sans montant.</b>`:''}</div></div>
       <button class="btn-sec-add outline" onclick="deposePrefill()" title="Une ligne par panneau du devis, avec ses dimensions">↺ Pré-remplir depuis le devis</button></div>`;
   // 1 · Distance du chantier (interne)
   h+=step(1,'Distance du chantier',`<div class="dep-step-hint">Usage interne : n'apparaît jamais sur le devis.</div>`,'',
@@ -3095,9 +3094,9 @@ function renderDeposeCfg(){
   h+=famille(2,'cloisons','Cloisons à déposer','cloison','Ajouter une cloison',{f:'ml',lab:'Longueur',u:'ml'},{f:'h',lab:'Hauteur',u:'m'},"La surface se calcule depuis les dimensions (case grisée). Tu peux aussi la taper directement : les dimensions s'effacent.");
   h+=famille(3,'plafonds','Plafonds à déposer','plafond','Ajouter un plafond',{f:'L',lab:'Longueur',u:'m'},{f:'l',lab:'Largeur',u:'m'},'');
   // 4 · Portes
-  const porte=(lab,k,val,rate)=>`<tr><td>${lab}</td><td><input class="dep-in" type="number" min="0" step="1" value="${val>0?val:''}" onchange="deposeSet('${k}',this.value)"></td><td class="c-rate">${fmt(rate)} €/u</td><td class="c-eur">${val>0?fmt(r2(rate*val))+' €':'—'}</td></tr>`;
+  const porte=(lab,k,val,rate)=>`<tr><td>${lab}</td><td><input class="dep-in" type="number" min="0" step="1" value="${val>0?val:''}" onchange="deposeSet('${k}',this.value)"></td><td class="c-rate">${dep.journee?'compris':fmt(rate)+' €/u'}</td><td class="c-eur">${val>0?depEurTxt(dep,r2(rate*val)):'—'}</td></tr>`;
   const nbPortes=(dep.q.porCoul||0)+(dep.q.porPiv||0), totPortes=r2(dep.q.porCoul*rCoul+dep.q.porPiv*rPiv);
-  h+=step(4,'Portes à déposer',`<div class="dep-step-hint">Nombre par type, tarif unitaire (sans supplément distance)${dep.journee?' ; '+deposeJourneeTxt(dep):''}.</div>`,`<span class="dep-step-total" id="dep-sub-portes">${nbPortes>0?nbPortes+' porte'+(nbPortes>1?'s':'')+' · '+fmt(totPortes)+' €':'—'}</span>`,
+  h+=step(4,'Portes à déposer',`<div class="dep-step-hint">Nombre par type, tarif unitaire (sans supplément distance)${dep.journee?' ; '+DEPOSE_JOURNEE_TXT:''}.</div>`,`<span class="dep-step-total" id="dep-sub-portes">${nbPortes>0?nbPortes+' porte'+(nbPortes>1?'s':'')+' · '+(dep.journee?'compris':fmt(totPortes)+' €'):'—'}</span>`,
     `<table class="dep-table dep-table-doors"><thead><tr><th>Type</th><th>Quantité</th><th>Tarif</th><th class="c-eur">Montant</th></tr></thead><tbody>${porte('Porte coulissante','porCoul',dep.q.porCoul,rCoul)}${porte('Porte pivotante','porPiv',dep.q.porPiv,rPiv)}</tbody></table>`);
   // Récap
   const t=deposeTotaux();
@@ -3105,7 +3104,7 @@ function renderDeposeCfg(){
     <div class="dep-recap-item"><span>Cloisons</span><strong id="dep-rec-cloisons">${fmt(t.cloisonM2)} m²</strong></div>
     <div class="dep-recap-item"><span>Plafonds</span><strong id="dep-rec-plafonds">${fmt(t.plafondM2)} m²</strong></div>
     <div class="dep-recap-item"><span>Portes</span><strong>${nbPortes}</strong></div>
-    <div class="dep-recap-total"><span>Total dépose HT</span><strong id="dep-total">${fmt(dep.total)} €</strong></div>
+    <div class="dep-recap-total"><span>Total dépose HT</span><strong id="dep-total">${depEurTxt(dep,dep.total)}</strong></div>
   </div></div>`;
   el.innerHTML=h;
 }
@@ -3240,7 +3239,7 @@ function soupapeNomCmd(mod){ return "Soupape d'équilibrage de pression "+mod+" 
 function accPxFor(it){ const id=it.accId||it._accId||it.id||''; if(id==='soupape'){ const px=getAccPx(soupapeId(it.vol)); return (px.achat>0||px.pose>0)?px:getAccPx('soupape'); } return getAccPx(id); }
 function calcSoupape(){ const v=parseFloat(G('af-soup-vol')?.value)||0; const r=G('af-res-soup'); if(!r) return;
   if(v<=0){ r.textContent='Saisir le volume de la chambre'; return; }
-  const ch=soupapeChoix(v), propre=getAccPx(ch.id), px=accPxFor({accId:'soupape',vol:v}); const pu=r2((px.achat+px.pose)*((P().coef)||1.5));
+  const ch=soupapeChoix(v), propre=getAccPx(ch.id), px=accPxFor({accId:'soupape',vol:v}); const pu=r2((px.achat+poseJ(px.pose))*((P().coef)||1.5));
   const sansPrix=!(propre.achat>0||propre.pose>0);
   r.innerHTML=`Chambre de ${fmt(v)} m³ → <b>${ch.qty} soupape${ch.qty>1?'s':''} ${ch.mod}</b> — `
     +(pu>0?`${ch.qty>1?ch.qty+' × '+fmt(pu)+' € = ':''}<b>${fmt(r2(pu*ch.qty))} € HT</b>`:'<b>À chiffrer</b>')
@@ -3378,8 +3377,16 @@ function reposePanPU(p){ return r2((p.pose+p.acc)*p.coef); }                 // 
 function reposePorPose(it){ return POSE_P[it&&it.porType]||0; }               // tarif de pose du type de porte
 function reposePorPU(it,p){ return p.mode==='journee'?0:r2(reposePorPose(it)*p.coef); }
 function reposePorNom(t){ return TYPE_NAMES[t]||TL[t]||t||'Porte'; }
-// Ligne sans montant : « À chiffrer », sauf la repose en budget journalier, dont la pose est déjà dans le forfait
-function accSansPrix(it,p){ return (estReposeAcc(it)&&p&&p.mode==='journee')?'Compris':'À chiffrer'; }
+// Journée simple : toute la pose du chantier est dans le forfait « Main d'œuvre & Déplacement » (règle Clément 02/12/2026).
+// poseJ(x,p) rend 0 en journée et x sinon : à utiliser partout où un prix de pose entre dans un prix de vente ou un coût.
+function poseJ(x,p){ return ((p||P()).mode==='journee') ? 0 : (+x||0); }
+// Bastaing : prix de vente figé au ml. En journée on ne garde que la part fourniture, au même taux de marge que la ligne.
+function bastaingPU(it,p){ const b=BASTAING[it.mode]||BASTAING.sh, v=(it.pxUnit!=null?it.pxUnit:b.vente); if((p||P()).mode!=='journee') return v;
+  const mat=+(it.matUnit!=null?it.matUnit:b.mat)||0, pose=+(it.poseUnit!=null?it.poseUnit:b.pose)||0; return (mat+pose)>0 ? r2(v*mat/(mat+pose)) : v; }
+// Complément du catalogue fait seulement de pose (pas de fourniture) : en journée il est compris dans le forfait
+function accPoseSeule(it){ if(!it||it.type!=='acc'||['te_reprise','lisse','bastaing','iso_sol','profil','sol_phen','repose_pan','repose_por'].includes(it.accId)) return false; const px=accPxFor(it); return !(px.achat>0)&&px.pose>0; }
+// Ligne sans montant : « À chiffrer », sauf en journée quand la ligne n'était que de la pose (déjà dans le forfait)
+function accSansPrix(it,p){ return (p&&p.mode==='journee'&&(estReposeAcc(it)||accPoseSeule(it)))?'Compris':'À chiffrer'; }
 function cpv(it,p){
   const pf=puFige(it); // prix unitaire FIGÉ sur la ligne (propre à ce devis) : prime sur tout calcul
   if(it.type==='pan'){
@@ -3401,15 +3408,15 @@ function cpv(it,p){
     if(it.accId==='repose_por') return r2(reposePorPU(it,p)*(it.qty||1));
     if(it.accId==='lisse'){ const px=getAccPx('lisse');
       // Lisse PVC : achat par BARRE de 3 m, pose par ML. Chiffrée au ml (unit='ml') ; anciens items = à la barre.
-      if(it.unit==='ml') return r2(r2(r2((px.achat/3 + px.pose)*p.coef)*(it.niv||1))*(it.qty||0)); // prix au ml de paroi : haute + basse = × 2 (anciens items sans niv : qty = ml de lisse)
+      if(it.unit==='ml') return r2(r2(r2((px.achat/3 + poseJ(px.pose,p))*p.coef)*(it.niv||1))*(it.qty||0)); // prix au ml de paroi : haute + basse = × 2 (anciens items sans niv : qty = ml de lisse)
       return r2(r2(px.achat*p.coef)*(it.qty||1));
     }
-    if(it.accId==='bastaing'){ const v=(it.pxUnit!=null?it.pxUnit:(BASTAING[it.mode]||BASTAING.sh).vente); return r2(v*(it.qty||0)); }
-    if(it.accId==='iso_sol'){ return r2(r2((ISO_SOL.achat+ISO_SOL.pose)*p.coef)*(it.qty||0)); }
+    if(it.accId==='bastaing'){ return r2(bastaingPU(it,p)*(it.qty||0)); }
+    if(it.accId==='iso_sol'){ return r2(r2((ISO_SOL.achat+poseJ(ISO_SOL.pose,p))*p.coef)*(it.qty||0)); }
     if(it.accId==='profil'){ const pose=p.mode==='journee'?0:(+it.poseUnit||0); return r2(r2(((+it.matUnit||0)+pose)*p.coef)*(it.qty||0)); }
-    if(it.accId==='sol_phen'){ const sp=solPhenPx(); return r2(r2((sp.achatTot+sp.poseTot)*p.coef)*(it.qty||0)); } // chevrons PVC inclus
+    if(it.accId==='sol_phen'){ const sp=solPhenPx(); return r2(r2((sp.achatTot+poseJ(sp.poseTot,p))*p.coef)*(it.qty||0)); } // chevrons PVC inclus
     const px = accPxFor(it);
-    return r2(r2((px.achat+px.pose)*p.coef)*(it.qty||1));
+    return r2(r2((px.achat+poseJ(px.pose,p))*p.coef)*(it.qty||1));
   }
   return 0;
 }
@@ -3440,23 +3447,24 @@ function calcMarge(p, remiseMontant){
         vFerme+=v; cFerme+=(p.mode==='journee'?0:reposePorPose(it))*(it.qty||1);
       } else if(it.accId==='lisse'){
         const px=getAccPx('lisse');
-        if(px.achat>0){ vFerme+=v; cFerme += (it.unit==='ml' ? (px.achat/3 + px.pose)*(it.qty||0)*(it.niv||1) : px.achat*(it.qty||1)); }
+        if(px.achat>0){ vFerme+=v; cFerme += (it.unit==='ml' ? (px.achat/3 + poseJ(px.pose,p))*(it.qty||0)*(it.niv||1) : px.achat*(it.qty||1)); }
         else { vFlou+=v; flou.push('Lisse de protection (achat non renseigné)'); }
       } else if(it.accId==='bastaing'){
         const b=BASTAING[it.mode]||BASTAING.sh;
         const mat=(it.matUnit!=null?it.matUnit:b.mat), pose=(it.poseUnit!=null?it.poseUnit:b.pose);
-        vFerme+=v; cFerme+=(mat+pose)*(it.qty||0);
+        vFerme+=v; cFerme+=(mat+poseJ(pose,p))*(it.qty||0);
       } else if(it.accId==='profil'){
         vFerme+=v; cFerme+=(+it.barPx||0)*(it.nbU||0)+(p.mode==='journee'?0:(+it.poseUnit||0))*(it.qty||0);
       } else if(it.accId==='iso_sol'){
-        vFerme+=v; cFerme+=(ISO_SOL.achat+ISO_SOL.pose)*(it.qty||0);
+        vFerme+=v; cFerme+=(ISO_SOL.achat+poseJ(ISO_SOL.pose,p))*(it.qty||0);
       } else if(it.accId==='sol_phen'){
         const sp=solPhenPx();
-        if(sp.achat>0){ vFerme+=v; cFerme+=(sp.achatTot+sp.poseTot)*(it.qty||0); }
+        if(sp.achat>0){ vFerme+=v; cFerme+=(sp.achatTot+poseJ(sp.poseTot,p))*(it.qty||0); }
         else { vFlou+=v; flou.push('Sol phénolique (achat non renseigné)'); }
       } else {
         const px=accPxFor(it);
-        if(px.achat>0){ vFerme+=v; cFerme+=(px.achat+px.pose)*(it.qty||1); }
+        if(px.achat>0){ vFerme+=v; cFerme+=(px.achat+poseJ(px.pose,p))*(it.qty||1); }
+        else if(p.mode==='journee'&&px.pose>0){ /* pose seule : comprise dans le forfait, ni vente ni coût */ }
         else { vFlou+=v; flou.push('Complément — '+(it.label||'')+(v>0?' (achat non renseigné)':' (à chiffrer)')); }
       }
     }
@@ -3823,10 +3831,10 @@ function calcIsoSol(){
   if(surf<=0){ r.textContent='Saisir la surface'; return; }
   const boardM2=Math.round(surf*ISO_SOL.couches*100)/100;
   const colis=Math.ceil(boardM2/ISO_SOL.colisM2);
-  const puVente=r2((ISO_SOL.achat+ISO_SOL.pose)*((P().coef)||1.5));
+  const puVente=r2((ISO_SOL.achat+poseJ(ISO_SOL.pose))*((P().coef)||1.5));
   r.innerHTML=`${fmt(surf)} m² sol × 2 couches = ${fmt(boardM2)} m² isolant → ${colis} colis (${colis*ISO_SOL.plaquesParColis} plaques 80 mm) | ${fmt(puVente)} €/m² → <b>${fmt(r2(puVente*surf))} € HT</b>`;
 }
-function calcLisse(){const ml=parseFloat(G('af-ml')?.value)||0;const niv=parseInt(G('af-niv')?.value)||1;const totMl=ml*niv;const nb=Math.ceil(totMl/3);const px=getAccPx('lisse');const puMl=r2((px.achat/3+px.pose)*((P().coef)||1.5));const r=G('af-res-lisse');if(r)r.innerHTML=`${niv>1?`${fmt(ml)} ml de paroi × ${niv} niveaux = ${fmt(totMl)} ml de lisse`:`${fmt(totMl)} ml`} → ${nb} barre${nb>1?'s':''} 3m | ${fmt(puMl)} €/ml de lisse${niv>1?` → ${fmt(r2(puMl*niv))} €/ml de paroi`:''} | ${nb*2} cache-vis + ${nb*2} embouts`;}
+function calcLisse(){const ml=parseFloat(G('af-ml')?.value)||0;const niv=parseInt(G('af-niv')?.value)||1;const totMl=ml*niv;const nb=Math.ceil(totMl/3);const px=getAccPx('lisse');const puMl=r2((px.achat/3+poseJ(px.pose))*((P().coef)||1.5));const r=G('af-res-lisse');if(r)r.innerHTML=`${niv>1?`${fmt(ml)} ml de paroi × ${niv} niveaux = ${fmt(totMl)} ml de lisse`:`${fmt(totMl)} ml`} → ${nb} barre${nb>1?'s':''} 3m | ${fmt(puMl)} €/ml de lisse${niv>1?` → ${fmt(r2(puMl*niv))} €/ml de paroi`:''} | ${nb*2} cache-vis + ${nb*2} embouts`;}
 // ══ SOL PHÉNOLIQUE — optimiseur de plaques (1,2 m de large × 2/2,2/2,4/2,6/2,8/3 m) ══
 // Modèle ruban : chaque rangée fait 1,2 m de large ; on couvre la longueur avec un mélange
 // de plaques, chute mini, réutilisation d'une chute uniquement si elle fait ≥ 1 m (Clément).
@@ -4078,7 +4086,7 @@ function calcSolPhen(){
   const r=G('af-res-sol'), sch=G('af-sol-schema');
   const mode=(G('af-sol-mode')?.value)||'dim';
   if(!out){ if(r) r.innerHTML=mode==='surf'?'Saisir la surface':'Saisir la longueur et la largeur'; if(sch) sch.innerHTML=''; return; }
-  if(r){ const sp=solPhenPx(), pu=r2((sp.achatTot+sp.poseTot)*((P().coef)||1.5)); r.innerHTML=`${out.meta} | ${fmt(pu)} €/m² (panneau + chevrons PVC + pose) → <b>${fmt(r2(pu*out.qty))} € HT</b>`; }
+  if(r){ const sp=solPhenPx(), pu=r2((sp.achatTot+poseJ(sp.poseTot))*((P().coef)||1.5)); r.innerHTML=`${out.meta} | ${fmt(pu)} €/m² (panneau + chevrons PVC${P().mode==='journee'?', pose dans le forfait':' + pose'}) → <b>${fmt(r2(pu*out.qty))} € HT</b>`; }
   if(sch) sch.innerHTML=(out.mode==='dim'&&out.res)?solSchemaSVG(out.L,out.l,out.res):'';
 }
 function calcBrio(){const ml=parseFloat(G('af-brio-ml')?.value)||0;const ep=G('af-brio-ep')?.value;const h=parseInt(G('af-brio-h')?.value)||2600;const nb=Math.ceil(Math.round(ml/1.22*1e10)/1e10);const r=G('af-res-brio');if(r)r.innerHTML=`${nb} panneau${nb>1?'x':''} BRIO ${ep}mm × ${(h/1000).toFixed(2)}m × 1.22m`;}
@@ -4152,7 +4160,7 @@ function teReprisePrix(ml,h,p){
   const q=teRepriseQtes(ml,h);
   const A=id=>accPxNum('a',id);
   const mat=q.barres*A('ter_barre')+q.coulisses*A('ter_coulisse')+q.oeillets*A('ter_oeillet')+q.clips*A('ter_clip')+q.bobines*A('ter_cable')+q.eclisses*A('ter_eclisse');
-  const pose=A('ter_pose')*ml;
+  const pose=poseJ(A('ter_pose')*ml,p); // journée : la pose du té est dans le forfait
   const coef=(p&&p.coef)||1;
   const brut=(mat+pose)*coef;
   const puMl=ml>0?r2(brut/ml):0;         // prix/ml arrondi au centime (ligne vérifiable à la calculatrice)
@@ -4943,8 +4951,8 @@ function produitsSectionsHTML(p,pfx){
         h+=`</div>`;
       }
       if(dep.on){
-        h+=`<div class="items-section"><div class="items-section-title" style="display:flex;justify-content:space-between;align-items:center;text-transform:none"><span style="text-transform:uppercase;letter-spacing:.07em">Dépose de l'existant <a onclick="${go('dep')}" style="font-size:11px;color:var(--blue);cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500">✎ modifier</a></span><span>${fmt(dep.total)} €</span></div>`;
-        h+=dep.lines.map(L=>`<div class="item-row"><div class="item-left"><div class="item-name"><span class="tag tag-acc">DÉ</span>${L.label}</div><div class="item-meta">${L.qty} ${L.unit} × ${fmt(L.pu)} €</div></div><div class="item-right"><div class="item-price">${fmt(L.montant)} €</div></div></div>`).join('');
+        h+=`<div class="items-section"><div class="items-section-title" style="display:flex;justify-content:space-between;align-items:center;text-transform:none"><span style="text-transform:uppercase;letter-spacing:.07em">Dépose de l'existant <a onclick="${go('dep')}" style="font-size:11px;color:var(--blue);cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500">✎ modifier</a></span><span>${depEurTxt(dep,dep.total)}</span></div>`;
+        h+=dep.lines.map(L=>`<div class="item-row"><div class="item-left"><div class="item-name"><span class="tag tag-acc">DÉ</span>${L.label}</div><div class="item-meta">${L.compris?`${L.qty} ${L.unit} · compris dans le forfait main d'œuvre`:`${L.qty} ${L.unit} × ${fmt(L.pu)} €`}</div></div><div class="item-right"><div class="item-price">${L.compris?'Compris':fmt(L.montant)+' €'}</div></div></div>`).join('');
         h+=`</div>`;
       }
   return h;
@@ -6056,7 +6064,7 @@ function apercuDevisRows(items, travaux, p){
   const depA=calcDepose();
   if(depA.on && depA.lines.length){
     h+=sec('Dépose de l\'existant','ap_dep');
-    if(secFold.ap_dep) depA.lines.forEach(L=>{ h+=row('', L.label, '', money(L.pu), `${String(L.qty).replace('.',',')} ${L.unit}`, money(L.montant)); });
+    if(secFold.ap_dep) depA.lines.forEach(L=>{ h+=row('', L.label, '', L.compris?'—':money(L.pu), `${String(L.qty).replace('.',',')} ${L.unit}`, L.compris?'Compris':money(L.montant)); });
   }
   return h;
 }
@@ -6407,7 +6415,7 @@ function genPDF(){
   const depPdf=calcDepose();
   if(depPdf.on && depPdf.lines.length){
     drawSection('DÉPOSE DE L\'EXISTANT');
-    depPdf.lines.forEach((L,i)=>{ drawRow('', L.label, fn(L.pu), String(L.qty).replace('.',',')+' '+L.unit, fn(L.montant), i%2===1); });
+    depPdf.lines.forEach((L,i)=>{ drawRow('', L.label, L.compris?'—':fn(L.pu), String(L.qty).replace('.',',')+' '+L.unit, L.compris?'Compris':fn(L.montant), i%2===1); });
   }
 
   // ── FRAIS ANNEXES ─────────────────────────────────────────
@@ -6572,7 +6580,6 @@ function collectParams(){
   px.depose_pan      = parseFloat(G('depose-pan')?.value)||21;
   px.depose_por_coul = parseFloat(G('depose-por-coul')?.value)||150;
   px.depose_por_piv  = parseFloat(G('depose-por-piv')?.value)||100;
-  px.depose_journee_pct = valOr('depose-journee-pct',50); // 0 respecté
   px.depose_km_bareme = DEPOSE_KM_BAREME.map(r=>({max:(r.max==null||r.max==='')?null:(parseFloat(r.max)||0), sup:parseFloat(r.sup)||0}));
   // Mode de pose / forfait journée : DÉFAUTS d'un nouveau devis (idem, pas les valeurs du devis ouvert)
   px.journee_px = POSE_DEF.px;
@@ -6639,7 +6646,6 @@ function applyParams(px){
   if(G('depose-pan')      && px.depose_pan)      G('depose-pan').value      = px.depose_pan;
   if(G('depose-por-coul') && px.depose_por_coul) G('depose-por-coul').value = px.depose_por_coul;
   if(G('depose-por-piv')  && px.depose_por_piv)  G('depose-por-piv').value  = px.depose_por_piv;
-  if(G('depose-journee-pct') && px.depose_journee_pct!=null && !isNaN(parseFloat(px.depose_journee_pct))) G('depose-journee-pct').value = px.depose_journee_pct;
   if(Array.isArray(px.depose_km_bareme) && px.depose_km_bareme.length){ DEPOSE_KM_BAREME=px.depose_km_bareme.map(r=>({max:(r.max==null||r.max==='')?null:(parseFloat(r.max)||0), sup:parseFloat(r.sup)||0})); try{ renderDkb(); }catch(e){} }
   // Mode de pose + forfait journée = propres au devis : on mémorise les défauts globaux
   // et on ne les pose dans les champs que si aucun devis n'est chargé.
