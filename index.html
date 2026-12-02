@@ -2232,6 +2232,7 @@ function togglePwd(){
               <label class="prm-field"><b>Coefficient</b><input id="def-pc" type="number" value="1.5" step="0.05" oninput="divDefInput()"><span class="u">× sur achat + pose + accessoires</span></label>
               <label class="prm-field"><b>Mode de pose</b><select id="def-pose" onchange="divDefInput()"><option value="budget">Budget (€/m²)</option><option value="journee">Journée simple</option></select><span class="u">mode proposé à l'ouverture</span></label>
               <label class="prm-field"><b>Forfait journée</b><input id="def-journee" type="number" value="1125" step="25" min="0" oninput="divDefInput()"><span class="u">€ HT par journée de pose</span></label>
+              <label class="prm-field"><b>Coût poseurs par jour</b><input id="def-journee-cout" type="number" value="700" step="25" min="0" oninput="divDefInput()"><span class="u">€ : ce que coûte une journée de pose (ex. 400 + 300)</span></label>
               <label class="prm-field"><b>Évacuation déchets</b><input id="def-ev" type="number" value="660" step="10" min="0" oninput="divDefInput()"><span class="u">€ HT, base de la ligne</span></label>
               <label class="prm-field"><b>Manutention</b><input id="def-manu" type="number" value="600" step="10" min="0" oninput="divDefInput()"><span class="u">€ HT, base minimum</span></label>
               <label class="prm-field"><b>Chariot — livraison / reprise</b><input id="def-chariot-fx" type="number" value="275" step="5" min="0" oninput="divDefInput()"><span class="u">€ HT par location</span></label>
@@ -2293,8 +2294,10 @@ function togglePwd(){
         <span><strong>Journée simple</strong><div style="font-size:10px;color:var(--text3);margin-top:1px">Forfait main d'œuvre</div></span>
       </label>
       <div id="journee-montant" style="display:none;padding:4px 0 4px 24px">
-        <label style="font-size:10px;color:var(--text3)">Forfait (€ HT)</label>
-        <input type="number" id="journee-px" value="1125" step="25" oninput="refreshAll()" class="sr-input" style="width:72px;margin-top:2px">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 0"><label for="journee-jours" style="font-size:10px;color:var(--text3)">Jours de pose</label><input type="number" id="journee-jours" value="1" step="0.5" min="0" oninput="journeeJoursInput()" class="sr-input" style="width:72px" title="Le forfait suit : jours × forfait d'une journée. Il reste modifiable ensuite."></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 0"><label for="journee-px" style="font-size:10px;color:var(--text3)">Forfait (€ HT)</label><input type="number" id="journee-px" value="1125" step="25" oninput="refreshAll()" class="sr-input" style="width:72px"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 0"><label for="journee-cout" style="font-size:10px;color:var(--text3)">Coût poseurs / jour</label><input type="number" id="journee-cout" value="700" step="25" min="0" oninput="refreshAll()" class="sr-input" style="width:72px" title="Ce que te coûte une journée de poseurs, ex. 400 + 300"></div>
+        <div id="journee-info" style="font-size:10px;color:var(--text3);line-height:1.4;margin-top:3px"></div>
       </div>
     </div>
   </div>
@@ -2586,7 +2589,12 @@ let items=[], curClient=null, curView='apercu', sortAZ=true, modType='client', s
 let PXOV={}; // override prix panneaux PIR propre au devis courant (clé CL_{ep} / PL_{ep})
 let EVMANU_DEF={ev:660, manu:600}; // défauts globaux évac/manut (chargés de Supabase), base des nouveaux devis
 let MANU_DEF={chariotFx:275, chariotPx:175, nacelleFx:0, nacellePx:0}; // défauts chariot / nacelle d'un devis neuf (jours à 0 : rien n'est compté tant qu'on ne saisit pas de jours)
-let POSE_DEF={mode:'budget', px:1125}; // défauts globaux mode de pose / forfait journée (base des nouveaux devis)
+let POSE_DEF={mode:'budget', px:1125, cout:700}; // défauts globaux mode de pose / forfait journée (base des nouveaux devis) ; cout = ce que coûte une journée de poseurs (400 + 300)
+// Journée simple : nombre de jours de pose. Le forfait suit (jours × forfait d'une journée, Paramètres) et reste modifiable à la main ensuite.
+function journeeJoursInput(){ const el=G('journee-jours'), fx=G('journee-px'); if(el&&fx&&el.value!==''){ const j=Math.max(0,parseFloat(el.value)||0); fx.value=r2(j*POSE_DEF.px); } refreshAll(); }
+// Devis enregistrés avant le nombre de jours : déduit du forfait, au demi-jour près
+function journeeJoursDepuis(forfait){ const f=parseFloat(forfait)||0, b=POSE_DEF.px>0?POSE_DEF.px:1125; return f>0?Math.max(0.5,Math.round(f/b*2)/2):1; }
+function journeeJoursTxt(j){ return String(+(+j||0).toFixed(2)).replace('.',','); }
 // Sol phénolique : les chevrons PVC de calage posés sous les panneaux de sol sont comptés
 // DANS le prix du sol (paramètre de base global, Paramètres › Divers) : ratio ml de chevron par m²
 // de sol (périmètre + rangées tous les 40 cm ≈ 3 ml/m²) et pose des chevrons en €/m².
@@ -2699,7 +2707,9 @@ const P = () => {
     acc:  valOr('pa',6), // accessoires €/m² TOUJOURS comptés (même en journée : seule la pose est remplacée par le forfait) ; 0 saisi = 0
     coef: coefOr(G('pc').value,1.5),
     mode,
-    journeePx: valOr('journee-px', 1125) // 0 respecté (forfait journée à 0 possible)
+    journeePx: valOr('journee-px', 1125), // 0 respecté (forfait journée à 0 possible)
+    journeeJours: Math.max(0,valOr('journee-jours',1)),          // jours de pose couverts par le forfait
+    journeeCout:  Math.max(0,valOr('journee-cout',POSE_DEF.cout)) // coût d'une journée de poseurs
   };
 };
 
@@ -3444,9 +3454,12 @@ function calcMarge(p, remiseMontant){
   if(trv>0){ vFlou+=trv; flou.push('Travaux spécifiques — '+fmt(trv)+' € (coût non renseigné)'); }
   const dep=calcDepose();
   if(dep.total>0){ vFerme+=dep.total; cFerme+=dep.costTotal; } // dépose : revenu = prix de vente, coût = part poseur (tarif ÷ coef)
+  // Journée simple : le forfait est une vente, les poseurs un coût (jours × coût d'une journée) — sans cela la marge ignorait toute la main d'œuvre
+  let jour=null;
+  if(p.mode==='journee'){ jour={vente:p.journeePx||0, jours:p.journeeJours||0, coutJour:p.journeeCout||0}; jour.cout=r2(jour.jours*jour.coutJour); vFerme+=jour.vente; cFerme+=jour.cout; }
   const marge=vFerme-cFerme-(+remiseMontant||0); // la remise commerciale vient en déduction de la marge
   const pct=vFerme>0?marge/vFerme*100:0;
-  return {vFerme,cFerme,marge,pct,vFlou,flou};
+  return {vFerme,cFerme,marge,pct,vFlou,flou,jour};
 }
 function ini(n){return n.split(/[\s-]/g).map(w=>w[0]||'').join('').toUpperCase().slice(0,2);}
 function grp(s){return String(s).replace(/\B(?=(\d{3})+(?!\d))/g,' ');}
@@ -4767,7 +4780,7 @@ function syncP(){refreshAll();}
 // Divers › Défauts nouveau devis : les champs def-* pilotent DEFAULT_PARAMS (valeurs de départ d'un nouveau devis).
 function divDefInput(){ const n=(id,d)=>{const v=parseFloat(G(id)?.value); return isNaN(v)?d:v;}; DEFAULT_PARAMS.pp=n('def-pp',DEFAULT_PARAMS.pp); DEFAULT_PARAMS.pa=n('def-pa',DEFAULT_PARAMS.pa); DEFAULT_PARAMS.pc=n('def-pc',DEFAULT_PARAMS.pc);
   EVMANU_DEF.ev=n('def-ev',EVMANU_DEF.ev); EVMANU_DEF.manu=n('def-manu',EVMANU_DEF.manu);
-  MANU_DEF.chariotFx=n('def-chariot-fx',MANU_DEF.chariotFx); MANU_DEF.chariotPx=n('def-chariot-px',MANU_DEF.chariotPx); MANU_DEF.nacelleFx=n('def-nacelle-fx',MANU_DEF.nacelleFx); MANU_DEF.nacellePx=n('def-nacelle-px',MANU_DEF.nacellePx); POSE_DEF.px=n('def-journee',POSE_DEF.px); const pm=G('def-pose')?.value; if(pm==='budget'||pm==='journee') POSE_DEF.mode=pm;
+  MANU_DEF.chariotFx=n('def-chariot-fx',MANU_DEF.chariotFx); MANU_DEF.chariotPx=n('def-chariot-px',MANU_DEF.chariotPx); MANU_DEF.nacelleFx=n('def-nacelle-fx',MANU_DEF.nacelleFx); MANU_DEF.nacellePx=n('def-nacelle-px',MANU_DEF.nacellePx); POSE_DEF.px=n('def-journee',POSE_DEF.px); POSE_DEF.cout=n('def-journee-cout',POSE_DEF.cout); const pm=G('def-pose')?.value; if(pm==='budget'||pm==='journee') POSE_DEF.mode=pm;
   refreshAll(); }
 // Chevrons PVC de calage sous le sol phénolique (paramètre de base, global — sauvegardé avec les prix)
 function solChevInput(){ const n=(id,d)=>{const v=parseFloat(G(id)?.value); return isNaN(v)?d:v;}; SOL_CHEV.ml=n('sol-chev-ml',SOL_CHEV.ml); SOL_CHEV.pose=n('sol-chev-pose',SOL_CHEV.pose); refreshAll(); }
@@ -4937,13 +4950,14 @@ function renderCfgMarge(p, remise){
     h+=`<div class="marge-body">`;
     h+=`<div class="marge-row big"><span>Marge ferme</span><span style="color:${mg.marge>=0?'var(--green)':'var(--red)'}">${fmt(mg.marge)} €${mg.vFerme>0?` <span style="font-size:12px;font-weight:500">(${mg.pct.toFixed(1).replace('.',',')} %)</span>`:''}</span></div>`;
     h+=`<div class="marge-row"><span>Vente ferme HT</span><span>${fmt(mg.vFerme)} €</span></div>`;
-    h+=`<div class="marge-row"><span>Coût estimé (achat + pose + accessoires)</span><span>${fmt(mg.cFerme)} €</span></div>`;
+    h+=`<div class="marge-row"><span>Coût estimé (achat + ${mg.jour?'poseurs':'pose'} + accessoires)</span><span>${fmt(mg.cFerme)} €</span></div>`;
+    if(mg.jour) h+=`<div class="marge-row" style="font-size:11px;color:var(--text3)"><span>dont forfait journée : ${journeeJoursTxt(mg.jour.jours)} j × ${fmt(mg.jour.coutJour)} € de poseurs</span><span>${fmt(mg.jour.vente)} € vendus − ${fmt(mg.jour.cout)} € = ${fmt(mg.jour.vente-mg.jour.cout)} €</span></div>`;
     if(remise.on) h+=`<div class="marge-row"><span>${esc(remise.label)} (déduite de la marge)</span><span style="color:var(--red)">− ${fmt(remise.montant)} €</span></div>`;
     if(mg.flou.length){
       h+=`<div class="marge-flou">⚠ Part floue : ${mg.flou.length} ligne${mg.flou.length>1?'s':''} au coût inconnu${mg.vFlou>0?` — CA ${fmt(mg.vFlou)} €`:''}</div>`;
       h+=mg.flou.map(f=>`<div class="marge-flou-line">· ${esc(f)}</div>`).join('');
     }
-    h+=`<div class="marge-note">Hors frais annexes (transport, évacuation, manutention, plans/DOE, compte prorata${p.mode==='journee'?', forfait journée':''}) — refacturés au client.</div>`;
+    h+=`<div class="marge-note">Hors frais annexes (transport, évacuation, manutention, plans/DOE, compte prorata) — refacturés au client.</div>`;
     h+=`</div>`;
   }
   h+=`</div>`;
@@ -4976,6 +4990,7 @@ function refreshAll(){
   // Afficher/masquer le forfait journée
   const jMont = G('journee-montant');
   if(jMont) jMont.style.display = p.mode==='journee' ? 'block' : 'none';
+  { const jInfo=G('journee-info'); if(jInfo){ const cj=r2(p.journeeJours*p.journeeCout); jInfo.textContent = p.mode==='journee' ? `Poseurs : ${journeeJoursTxt(p.journeeJours)} j × ${fmt(p.journeeCout)} € = ${fmt(cj)} €. Marge sur le forfait : ${fmt(p.journeePx-cj)} €.` : ''; } }
 
   let tot=0;items.forEach(it=>{tot+=cpv(it,p);});
   const journeeForfait = p.mode==='journee' ? p.journeePx : 0;
@@ -6549,6 +6564,7 @@ function collectParams(){
   px.depose_km_bareme = DEPOSE_KM_BAREME.map(r=>({max:(r.max==null||r.max==='')?null:(parseFloat(r.max)||0), sup:parseFloat(r.sup)||0}));
   // Mode de pose / forfait journée : DÉFAUTS d'un nouveau devis (idem, pas les valeurs du devis ouvert)
   px.journee_px = POSE_DEF.px;
+  px.journee_cout = POSE_DEF.cout;
   px.pose_mode  = POSE_DEF.mode;
   // Chariot / nacelle : défauts d'un devis neuf (forfait livraison-reprise + prix/jour)
   px.manu_chariot_fx=MANU_DEF.chariotFx; px.manu_chariot_px=MANU_DEF.chariotPx; px.manu_nacelle_fx=MANU_DEF.nacelleFx; px.manu_nacelle_px=MANU_DEF.nacellePx;
@@ -6615,13 +6631,17 @@ function applyParams(px){
   // Mode de pose + forfait journée = propres au devis : on mémorise les défauts globaux
   // et on ne les pose dans les champs que si aucun devis n'est chargé.
   if(px.journee_px!=null) POSE_DEF.px = px.journee_px;
+  if(px.journee_cout!=null&&!isNaN(parseFloat(px.journee_cout))) POSE_DEF.cout = parseFloat(px.journee_cout);
   if(px.pose_mode) POSE_DEF.mode = px.pose_mode;
   if(G('def-journee')) G('def-journee').value = POSE_DEF.px;
+  if(G('def-journee-cout')) G('def-journee-cout').value = POSE_DEF.cout;
   if(G('def-pose'))    G('def-pose').value    = POSE_DEF.mode;
   ['chariotFx','chariotPx','nacelleFx','nacellePx'].forEach(k=>{ const key='manu_'+k.replace(/([A-Z])/g,'_$1').toLowerCase(); if(px[key]!=null&&!isNaN(parseFloat(px[key]))) MANU_DEF[k]=parseFloat(px[key]); });
   if(G('def-chariot-fx')) G('def-chariot-fx').value=MANU_DEF.chariotFx; if(G('def-chariot-px')) G('def-chariot-px').value=MANU_DEF.chariotPx; if(G('def-nacelle-fx')) G('def-nacelle-fx').value=MANU_DEF.nacelleFx; if(G('def-nacelle-px')) G('def-nacelle-px').value=MANU_DEF.nacellePx;
   if(!items.length){
     if(G('journee-px') && px.journee_px!=null) G('journee-px').value = px.journee_px;
+    if(G('journee-jours')) G('journee-jours').value = 1;
+    if(G('journee-cout')) G('journee-cout').value = POSE_DEF.cout;
     if(px.pose_mode){
       const radio = document.querySelector(`input[name="pose-mode"][value="${px.pose_mode}"]`);
       if(radio) radio.checked = true;
@@ -6826,7 +6846,7 @@ function saveDraft(){
   o[num]={ ts:Date.now(), num, projet:G('projet-nom')?.value||'', items:items, travaux:travaux, client:curClient,
     pp:G('pp')?.value, pa:G('pa')?.value, pc:G('pc')?.value, coefManuel:COEF_MANUEL, pxOverride:PXOV, trManual:trManual, trTotal:G('tr-total')?.value, trPanFou:G('tr-pan-fou')?.value, trPanLivr:G('tr-pan-livr')?.value, trPanMontant:G('tr-pan-montant')?.value, dateDevis:DEVIS_DATE, remise:remisePayload(), extras:extrasPayload(), metre:metrePayload(),
     evBase:G('ev-base')?.value, manuBase:G('manu-base')?.value, manuClient:G('manu-client')?.checked, manuExtra:manuExtraGet(),
-    poseMode:document.querySelector('input[name="pose-mode"]:checked')?.value, journeePx:G('journee-px')?.value, depose:DEPOSE };
+    poseMode:document.querySelector('input[name="pose-mode"]:checked')?.value, journeePx:G('journee-px')?.value, journeeJours:G('journee-jours')?.value, journeeCout:G('journee-cout')?.value, depose:DEPOSE };
   const keys=Object.keys(o).sort((a,b)=>(o[b].ts||0)-(o[a].ts||0)); keys.slice(30).forEach(k=>delete o[k]); // garder les 30 plus récents
   writeDrafts(o);
   scheduleAutoSave(); // programme une sauvegarde Supabase auto (débounce 25 s)
@@ -6859,6 +6879,8 @@ function restoreDraft(d){
   manuExtraApply(d.manuExtra);
   if(d.poseMode){ const r=document.querySelector('input[name="pose-mode"][value="'+d.poseMode+'"]'); if(r) r.checked=true; }
   if(G('journee-px')&&d.journeePx!=null&&d.journeePx!=='') G('journee-px').value=d.journeePx;
+  if(G('journee-jours')) G('journee-jours').value=(d.journeeJours!=null&&d.journeeJours!=='')?d.journeeJours:journeeJoursDepuis(G('journee-px')?.value);
+  if(G('journee-cout')) G('journee-cout').value=(d.journeeCout!=null&&d.journeeCout!=='')?d.journeeCout:POSE_DEF.cout;
   REMISE=remiseLoad(d.remise); remiseApplyToUI();
   EXTRAS=extrasLoad(d.extras); extrasApplyToUI();
   metreLoad(d.metre);
@@ -6998,7 +7020,7 @@ async function sauvegarderDevis(opts){
     client: curClient,
     projet_nom: G('projet-nom')?.value||'',
     items: items,
-    params: { pose: valOr('pp',18), acc: valOr('pa',6), coef: coefOr(G('pc')?.value,1.5), coefManuel: COEF_MANUEL, depose: deposePayload(), pxOverride: PXOV, evBase: valOr('ev-base',EVMANU_DEF.ev), manuBase: valOr('manu-base',EVMANU_DEF.manu), manuClient: G('manu-client')?.checked||false, manuExtra: manuExtraGet(), poseMode: document.querySelector('input[name="pose-mode"]:checked')?.value||'budget', journeePx: valOr('journee-px',POSE_DEF.px), travaux: travaux, remise: remisePayload(), extras: extrasPayload(), metre: metrePayload(), trPanFou: (G('tr-pan-fou')?.value)||'arcelor', trPanLivr: parseInt(G('tr-pan-livr')?.value)||1, trPanMontant: (G('tr-pan-montant')?.value)||'', dateDevis: DEVIS_DATE },
+    params: { pose: valOr('pp',18), acc: valOr('pa',6), coef: coefOr(G('pc')?.value,1.5), coefManuel: COEF_MANUEL, depose: deposePayload(), pxOverride: PXOV, evBase: valOr('ev-base',EVMANU_DEF.ev), manuBase: valOr('manu-base',EVMANU_DEF.manu), manuClient: G('manu-client')?.checked||false, manuExtra: manuExtraGet(), poseMode: document.querySelector('input[name="pose-mode"]:checked')?.value||'budget', journeePx: valOr('journee-px',POSE_DEF.px), journeeJours: valOr('journee-jours',1), journeeCout: valOr('journee-cout',POSE_DEF.cout), travaux: travaux, remise: remisePayload(), extras: extrasPayload(), metre: metrePayload(), trPanFou: (G('tr-pan-fou')?.value)||'arcelor', trPanLivr: parseInt(G('tr-pan-livr')?.value)||1, trPanMontant: (G('tr-pan-montant')?.value)||'', dateDevis: DEVIS_DATE },
     transport: tr,
     evacuation: evac,
     manutention: { base: parseFloat(G('manu-base')?.value)||600, client: G('manu-client')?.checked||false, total: manu },
@@ -7290,6 +7312,8 @@ async function chargerDevis(id){
     manuExtraApply(_prm.manuExtra); // chariot / nacelle du devis (0 pour les anciens devis)
     { const pm=_prm.poseMode||POSE_DEF.mode; const r=document.querySelector('input[name="pose-mode"][value="'+pm+'"]'); if(r) r.checked=true; }
     if(G('journee-px')) G('journee-px').value = (_prm.journeePx!=null) ? _prm.journeePx : POSE_DEF.px;
+    if(G('journee-jours')) G('journee-jours').value = (_prm.journeeJours!=null) ? _prm.journeeJours : journeeJoursDepuis(G('journee-px')?.value); // anciens devis : déduit du forfait
+    if(G('journee-cout'))  G('journee-cout').value  = (_prm.journeeCout!=null) ? _prm.journeeCout : POSE_DEF.cout;
     REMISE=remiseLoad(_prm.remise); remiseApplyToUI();
     EXTRAS=extrasLoad(_prm.extras); extrasApplyToUI();
     metreLoad(_prm.metre); // métré chantier propre au devis
@@ -7326,6 +7350,8 @@ async function nouveauDevis(force){
   manuExtraApply(null, true); // chariot / nacelle : tarifs par défaut, jours à 0
   { const r=document.querySelector('input[name="pose-mode"][value="'+POSE_DEF.mode+'"]'); if(r) r.checked=true; }
   if(G('journee-px')) G('journee-px').value = POSE_DEF.px;
+  if(G('journee-jours')) G('journee-jours').value = 1;
+  if(G('journee-cout')) G('journee-cout').value = POSE_DEF.cout;
   REMISE=remiseEmpty(); remiseApplyToUI();
   EXTRAS=extrasEmpty(); extrasApplyToUI();
   metreLoad(null); // métré remis à zéro
