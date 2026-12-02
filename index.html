@@ -2656,6 +2656,10 @@ function initMissionSelectDepose(){ const sel=G('mission-poseur-depose'); if(!se
 // Prix de pose global (main d'œuvre) — même logique que la page Ordre de mission
 function poseGlobale(){
   const pm=P(); if(pm.mode==='journee') return pm.journeePx; // journée : le forfait remplace les montants de pose
+  return poseBudget();
+}
+// Budget poseur du chantier compté ligne par ligne (tarifs de pose, sans coefficient), quel que soit le mode de pose affiché
+function poseBudget(){
   const posePx=valOr('pp',18);
   let total=0;
   items.forEach(it=>{
@@ -2672,7 +2676,7 @@ function poseGlobale(){
       else { const pose=accPxFor(it).pose;if(pose>0)total+=pose*(it.qty||1); }
     }
   });
-  total+=calcDepose().costTotal; // dépose = main d'œuvre → budget poseur au COÛT (tarif ÷ coef), pas au prix de vente
+  total+=calcDepose(Object.assign({},P(),{mode:'budget'})).costTotal; // dépose = main d'œuvre → budget poseur au COÛT (tarif ÷ coef), pas au prix de vente
   return total;
 }
 
@@ -3000,15 +3004,16 @@ function deposeLoad(dpz){
   out.porCoul=coul; out.porPiv=piv;
   return out;
 }
-function calcDepose(){
+function calcDepose(pOpt){ // pOpt : paramètres d'un mode de pose précis (comparaison des modes) ; sinon ceux de l'écran
+  const pp=pOpt||P();
   const tq=deposeTotaux(); const q={cloisonM2:tq.cloisonM2, plafondM2:tq.plafondM2, porCoul:+DEPOSE.porCoul||0, porPiv:+DEPOSE.porPiv||0};
-  const coef=(P().coef)||1.5; // les tarifs saisis incluent la marge → coût poseur = tarif ÷ coef
+  const coef=(pp.coef)||1.5; // les tarifs saisis incluent la marge → coût poseur = tarif ÷ coef
   const rPanBase=parseFloat(G('depose-pan')?.value)||0, rCoulPlein=parseFloat(G('depose-por-coul')?.value)||0, rPivPlein=parseFloat(G('depose-por-piv')?.value)||0;
   const km=parseFloat(DEPOSE.km)||0, kmSup=deposeKmSup(km);
   const rPanPlein=rPanBase>0 ? r2(rPanBase+kmSup) : 0; // supplément distance fondu dans le tarif (jamais détaillé sur le devis)
   // Journée simple : la dépose est de la main d'œuvre → entièrement comprise dans le forfait (règle Clément 02/12/2026).
   // Les lignes restent sur le devis, à 0, marquées « compris ».
-  const journee=P().mode==='journee';
+  const journee=pp.mode==='journee';
   const rPan=journee?0:rPanPlein, rCoul=journee?0:rCoulPlein, rPiv=journee?0:rPivPlein;
   // pu = prix de vente client ; puCost = coût poseur (budget) ; montant/costMontant = totaux ligne
   const mk=(label,qty,unit,pu)=>({label,qty,unit,pu,montant:r2(pu*qty),puCost:r2(pu/coef),costMontant:r2((pu/coef)*qty),compris:journee});
@@ -3471,7 +3476,7 @@ function calcMarge(p, remiseMontant){
   });
   const trv=travauxHT();
   if(trv>0){ vFlou+=trv; flou.push('Travaux spécifiques — '+fmt(trv)+' € (coût non renseigné)'); }
-  const dep=calcDepose();
+  const dep=calcDepose(p);
   if(dep.total>0){ vFerme+=dep.total; cFerme+=dep.costTotal; } // dépose : revenu = prix de vente, coût = part poseur (tarif ÷ coef)
   // Journée simple : le forfait est une vente, les poseurs un coût (jours × coût d'une journée) — sans cela la marge ignorait toute la main d'œuvre
   let jour=null;
@@ -4957,8 +4962,44 @@ function produitsSectionsHTML(p,pfx){
       }
   return h;
 }
+// ── Comparer les deux modes de pose sur le devis en cours (demande Clément 02/12/2026) ──
+// Paramètres du devis dans un mode donné, sans toucher à l'écran
+function pMode(mode, jours, forfait){ const p=P(); p.mode=mode; p.pose=(mode==='journee')?0:valOr('pp',18);
+  if(mode==='journee'){ if(jours!=null) p.journeeJours=jours; if(forfait!=null) p.journeePx=forfait; } return p; }
+// Total HT (après remise) et marge du devis dans ce mode. fixes = transport + évacuation + manutention + travaux spécifiques, identiques dans les deux modes
+function modeBilan(pm, fixes){
+  let tot=0; items.forEach(it=>{ tot+=cpv(it,pm); });
+  const forfait=pm.mode==='journee'?(pm.journeePx||0):0, dep=calcDepose(pm).total;
+  const sous=tot+(+fixes||0)+forfait+dep, extras=calcExtras(sous), remise=calcRemise(sous+extras.total), mg=calcMarge(pm, remise.montant);
+  return {mode:pm.mode, total:remise.totNet, marge:mg.marge, jours:pm.journeeJours, forfait};
+}
+// Journée simulée depuis le budget chantier : jours = budget poseur ÷ coût d'une journée de poseurs, arrondi au demi-jour supérieur ;
+// forfait = jours × forfait d'une journée. En journée simple, ce sont les jours et le forfait saisis qui comptent.
+function modesComparer(p, fixes){
+  const budgetPose=poseBudget(); if(!(budgetPose>0)) return null;
+  const coutJ=p.journeeCout>0?p.journeeCout:POSE_DEF.cout;
+  const joursBruts=coutJ>0?budgetPose/coutJ:0, joursEst=Math.max(0.5,Math.ceil(joursBruts*2-1e-9)/2);
+  const bud=modeBilan(pMode('budget'), fixes);
+  const jou=p.mode==='journee' ? modeBilan(pMode('journee'), fixes) : modeBilan(pMode('journee', joursEst, r2(joursEst*POSE_DEF.px)), fixes);
+  return {bud, jou, budgetPose, coutJ, joursBruts, joursEst, actuel:p.mode};
+}
+function modesComparerHTML(p, fixes){
+  const c=modesComparer(p, fixes); if(!c) return '';
+  const best=c.jou.marge>c.bud.marge+0.005?'journee':(c.bud.marge>c.jou.marge+0.005?'budget':null);
+  const nom=m=>m==='journee'?'Journée simple':'Budget chantier';
+  const ligne=(b,lab)=>`<div class="marge-row" style="${b.mode===best?'color:var(--green);font-weight:600':''}"><span>${lab}${b.mode===c.actuel?' <span class="marge-badge">actuel</span>':''}</span><span>total ${fmt(b.total)} € · marge ${fmt(b.marge)} €</span></div>`;
+  let h=`<div class="marge-cmp" style="border-top:1px dashed var(--border);margin-top:8px;padding-top:6px">`;
+  h+=`<div class="marge-row" style="font-weight:600;color:var(--text)"><span>Comparer les modes de pose</span><span></span></div>`;
+  h+=ligne(c.bud,'Budget chantier');
+  h+=ligne(c.jou,`Journée simple, ${journeeJoursTxt(c.jou.jours)} j à ${fmt(c.jou.forfait)} €`);
+  if(best){ const autre=best==='journee'?c.bud:c.jou, top=best==='journee'?c.jou:c.bud, dM=top.marge-autre.marge, dT=top.total-autre.total;
+    h+=`<div class="marge-note" style="font-style:normal"><b>${nom(best)}</b> rapporte ${fmt(dM)} € de marge en plus${Math.abs(dT)>=0.005?`, pour un devis ${dT>0?'plus cher':'moins cher'} de ${fmt(Math.abs(dT))} €`:''}.${(best==='journee'&&c.coutJ>0)?` Elle le reste tant que la pose tient en ${String((Math.floor((c.jou.jours+dM/c.coutJ)*10+1e-9)/10).toFixed(1)).replace('.',',')} jour de poseurs.`:''}</div>`;
+  } else h+=`<div class="marge-note" style="font-style:normal">Les deux modes donnent la même marge.</div>`;
+  h+=`<div class="marge-note">Pose du chantier : ${fmt(c.budgetPose)} € de budget poseur, soit ${String(c.joursBruts.toFixed(1)).replace('.',',')} jour à ${fmt(c.coutJ)} €${c.actuel==='journee'?'':` → compté ${journeeJoursTxt(c.joursEst)} j en journée simple`}.</div>`;
+  return h+`</div>`;
+}
 // Bloc interne du Configurateur : prix de pose global (indicatif) + marge interne — remplace l'ancienne vue Édition
-function renderCfgMarge(p, remise){
+function renderCfgMarge(p, remise, fixes){
   const box=G('cfg-marge'); if(!box) return;
   if(devisVide()){ box.innerHTML=''; return; }
   let h='';
@@ -4977,6 +5018,7 @@ function renderCfgMarge(p, remise){
       h+=mg.flou.map(f=>`<div class="marge-flou-line">· ${esc(f)}</div>`).join('');
     }
     h+=`<div class="marge-note">Hors frais annexes (transport, évacuation, manutention, plans/DOE, compte prorata) — refacturés au client.</div>`;
+    try{ h+=modesComparerHTML(p, fixes); }catch(e){ console.warn('comparaison des modes', e); }
     h+=`</div>`;
   }
   h+=`</div>`;
@@ -5043,7 +5085,7 @@ function refreshAll(){
   renderAccList();
 
   // Marge interne + prix de pose global (jamais sur le devis client) : dans le Configurateur, sous les produits
-  try{ renderCfgMarge(p, remise); }catch(e){ console.warn('marge cfg', e); }
+  try{ renderCfgMarge(p, remise, tr.trNet+evac+manu+trvHT); }catch(e){ console.warn('marge cfg', e); }
 
   // VUE APERÇU
   const va=G('view-apercu');
