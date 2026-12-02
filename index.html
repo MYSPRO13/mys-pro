@@ -3351,6 +3351,7 @@ function panAjustArrondi(it,p){
 // Aucune fourniture. Panneaux : (pose + accessoires du devis) × coef, au m² ; portes : pose du type de porte × coef, à l'unité.
 // Budget journalier : la pose est dans le forfait → il ne reste que les accessoires des panneaux, et rien pour les portes.
 // Ces lignes ne vont sur aucune commande ; elles comptent pour la pose (ordre de mission) et, pour les panneaux, pour les accessoires.
+const REPOSE_PAN_META='Panneaux existants, avec accessoires'; // les panneaux ne sont pas fournis, les accessoires si
 function estReposeAcc(it){ return !!it&&(it.accId==='repose_pan'||it.accId==='repose_por'); }
 function reposePanPU(p){ return r2((p.pose+p.acc)*p.coef); }                 // p.pose vaut 0 en budget journalier
 function reposePorPose(it){ return POSE_P[it&&it.porType]||0; }               // tarif de pose du type de porte
@@ -3529,7 +3530,7 @@ const ACC_PRODS={
   plafond:[{id:'te_reprise',n:'Té de reprise (système complet)',hint:'ML + hauteur → Té + coulisses + œillets + clips + câble + éclisses'},{id:'ecrou_pom',n:'Reprise de plafond — écrou POM',hint:'Nombre de points → tige filetée + écrou POM traversant, fourniture et pose'}],
   finitions:[{id:'profil',n:'Cornière ou U',hint:'Inox brossé ou laqué blanc › profil › dimension → prix au ml'},{id:'corn_ext',n:'Cornière ext. 50×150mm',hint:'ML → nb barres 3m',cache:true},{id:'corn_int',n:'Cornière int. 50×50mm',hint:'Angles + périmètre → nb barres',cache:true},{id:'plinthe',n:'Plinthe PVC 80mm',hint:'Auto depuis cloisons ≤80mm + ML séparatif'}],
   consommables:[{id:'silicone',n:'Silicone blanc 300ml',hint:'Auto depuis nb panneaux'},{id:'mousse_pu',n:'Mousse PU 750ml',hint:'Auto depuis portes + sol + angles'},{id:'usol',n:'U de sol',hint:'Auto depuis épaisseur + ML cloisons'}],
-  existant:[{id:'repose_pan',n:'Repose de panneaux',hint:'Surface m² → pose et accessoires, sans fourniture'},{id:'repose_por',n:'Repose de porte',hint:'Type de porte → pose seule, sans fourniture'}]
+  existant:[{id:'repose_pan',n:'Repose de panneaux',hint:'Surface m² → pose avec accessoires, panneaux existants'},{id:'repose_por',n:'Repose de porte',hint:'Type de porte → pose seule, porte existante'}]
 };
 
 function accPickCat(cat){
@@ -3611,7 +3612,7 @@ function renderAccForm(pid){
   const nbPan=items.filter(i=>i.type==='pan').reduce((s,i)=>s+(i.nbPan||0),0);
   const nbPor=items.filter(i=>i.type==='por').reduce((t,i)=>t+porQty(i),0);
   const forms={
-    repose_pan:`<div class="acc-note">Panneaux existants, déposés puis remis en place : pas de fourniture, pas de détail de panneau. Prix au m² = (pose + accessoires du devis) × coefficient. En budget journalier, la pose est dans le forfait : il ne reste que les accessoires.</div>
+    repose_pan:`<div class="acc-note">Panneaux existants, déposés puis remis en place : les panneaux ne sont pas fournis, les accessoires le sont. Pas de détail de panneau. Prix au m² = (pose + accessoires du devis) × coefficient. En budget journalier, la pose est dans le forfait : il ne reste que les accessoires.</div>
       <div class="acc-field"><label>Surface à reposer</label><input type="number" id="af-rp-surf" value="" min="0" step="0.5" placeholder="ex : 45" oninput="calcReposePan()"><span class="acc-unit">m²</span></div>
       <div class="acc-field"><label>Précision <span style="font-weight:400;color:var(--text3)">(facultatif)</span></label><input type="text" id="af-rp-lieu" placeholder="ex : cloisons de la réserve" style="width:220px"></div>
       <div class="acc-result" id="af-res-rp">Saisir la surface</div>`,
@@ -4168,7 +4169,7 @@ function accAdd(){
   if(pid==='repose_pan'){ // panneaux existants : une surface, rien d'autre
     const sf=parseFloat(G('af-rp-surf')?.value)||0; if(sf<=0){ alert('Saisir la surface à reposer.'); return; }
     const lieu=(G('af-rp-lieu')?.value||'').trim();
-    accPush({type:'acc',accId:'repose_pan',label:'Repose de panneaux existants'+(lieu?' — '+lieu:''),meta:'Sans fourniture — pose et accessoires',cmdDetail:'',qty:r2(sf),unit:'m²',nbU:0,vol:0,px:0,achat:0,pose:0,rauto:0,surf:0,ep:'',piece:lieu,formVals});
+    accPush({type:'acc',accId:'repose_pan',label:'Repose de panneaux existants'+(lieu?' — '+lieu:''),meta:REPOSE_PAN_META,cmdDetail:'',qty:r2(sf),unit:'m²',nbU:0,vol:0,px:0,achat:0,pose:0,rauto:0,surf:0,ep:'',piece:lieu,formVals});
     renderAccList();refreshAll();accReset();
     return;
   }
@@ -4909,7 +4910,7 @@ function produitsSectionsHTML(p,pfx){
         }
         return row;
       }).join('');h+='</div>';}
-      if(accs.length){const stAcc=accs.reduce((s,it)=>s+cpv(it,p),0);h+=`<div class="items-section"><div class="items-section-title sec-tog" onclick="togSec('${pfx}_acc')"><span>${secFold[pfx+'_acc']?'▾':'▸'} Compléments (${accs.length})</span><span>${stAcc>0?fmt(stAcc)+' €':''}</span></div>`;if(secFold[pfx+'_acc'])h+=items.map((it,i)=>{if(it.type!=='acc')return'';const v=cpv(it,p);const q=qteFacturee(it);const puA=q>0?v/q:v;return`<div class="item-row"><div class="item-left"><div class="item-name"><span class="tag tag-acc">+</span>${it.label}</div><div class="item-meta">${it.meta}${v>0&&q>0?` · <span style="color:var(--blue);font-weight:600">${fmt(puA)} €${puUnite(it)}</span>`:''}</div></div><div class="item-right">${puCtl(it,i,puA)}<div class="item-price"${v>0?'':' style="color:var(--text2)"'}>${v>0?fmt(v)+' €':accSansPrix(it,p)}</div><button class="item-del item-edit" title="Modifier ce complément" onclick="editAccItem(${i})">✎</button><button class="item-del" onclick="delItem(${i})">×</button></div></div>`;}).join('');h+='</div>';}
+      if(accs.length){const stAcc=accs.reduce((s,it)=>s+cpv(it,p),0);h+=`<div class="items-section"><div class="items-section-title sec-tog" onclick="togSec('${pfx}_acc')"><span>${secFold[pfx+'_acc']?'▾':'▸'} Compléments (${accs.length})</span><span>${stAcc>0?fmt(stAcc)+' €':''}</span></div>`;if(secFold[pfx+'_acc'])h+=items.map((it,i)=>{if(it.type!=='acc')return'';const v=cpv(it,p);const q=qteFacturee(it);const puA=q>0?v/q:v;return`<div class="item-row"><div class="item-left"><div class="item-name"><span class="tag tag-acc">+</span>${it.label}</div><div class="item-meta">${it.accId==='repose_pan'?REPOSE_PAN_META:it.meta}${v>0&&q>0?` · <span style="color:var(--blue);font-weight:600">${fmt(puA)} €${puUnite(it)}</span>`:''}</div></div><div class="item-right">${puCtl(it,i,puA)}<div class="item-price"${v>0?'':' style="color:var(--text2)"'}>${v>0?fmt(v)+' €':accSansPrix(it,p)}</div><button class="item-del item-edit" title="Modifier ce complément" onclick="editAccItem(${i})">✎</button><button class="item-del" onclick="delItem(${i})">×</button></div></div>`;}).join('');h+='</div>';}
       // (plus de « Total HT produits » intermédiaire : seul le Total HT final compte — demande Clément 2026-09-03)
       // ── Travaux spécifiques & Dépose : lignes-résumé (édition dans le Configurateur) ──
       if(travaux.length){
@@ -5976,7 +5977,7 @@ function devisDesigAcc(it){ // libellé + détail montrés au CLIENT (aperçu + 
   if(it.accId==='sol_phen') return {label:'Sol phénolique 100mm'+(it.piece?' — '+it.piece:''), meta:fmt(parseFloat(it.qty)||0)+' m² — sur chevrons PVC inclus'};
   if(it.accId==='tole') return {label:'Tôle larmée 4mm', meta:fmt(parseFloat(it.qty)||0)+' m²'}; // sans nombre ni format de tôles côté client
   if(it.accId==='ecrou_pom') return {label:'Pose écrou POM pour reprise plafond', meta:'Suspension des plafonds existants à la structure, par tige filetée et écrou POM traversant'};
-  if(it.accId==='repose_pan') return {label:it.label||'Repose de panneaux existants', meta:'Panneaux existants, sans fourniture'};
+  if(it.accId==='repose_pan') return {label:it.label||'Repose de panneaux existants', meta:REPOSE_PAN_META};
   if(it.accId==='repose_por') return {label:it.label||'Repose de porte existante', meta:'Porte existante, sans fourniture'};
   if(it.accId==='soupape' && (parseFloat(it.vol)||0)>0) return {label:it.label||'', meta:'modèle '+soupapeChoix(it.vol).mod}; // le client voit le modèle, jamais la référence fournisseur
   if(it.accId==='lisse' && it.niv){ const ml=parseFloat(it.qty)||0, n=it.niv||1; return {label:it.label||'', meta:(n>1?`${fmt(ml)} ml de paroi × ${n} niveaux = ${fmt(ml*n)} ml de lisse`:`${fmt(ml)} ml de lisse`)+', cache-vis et embouts compris'}; }
